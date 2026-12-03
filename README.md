@@ -45,6 +45,37 @@ identical behavior:
 
 `/preview` is dev-only and is **not** mirrored under `/sandbox`.
 
+### Batch lifecycle (spec 1.3.0)
+
+Each account (one `X-API-KEY` on the live or `/sandbox` surface) has its own
+batch state, kept in memory or, with `DATABASE_URL`, in Postgres:
+
+- `GET /data/download` releases a batch only when every Id of the previous one
+  has an accepted status from `/data/upload`; until then it answers `409`.
+  With nothing queued it answers `200 {"message": ...}` (no new data).
+- Batch N serves Ids offset by `(N-1) * 1,000,000`, so Ids never repeat.
+- `/data/upload` sends an Id's first status: the Id must be in the open batch
+  and not answered yet. Rejected records go back through upload under a new
+  filename (`<YYYYMMDD>_<broker>_<List>_<suffix>.csv`).
+- `/data/amend` changes an Id that already has an accepted status, from this
+  batch or an earlier one.
+- A filename can be used once per download on either endpoint, rejected or
+  not ("A file with this name was already uploaded for the current download.
+  Use a unique suffix and try again.").
+
+Control endpoints (same `X-API-KEY`; add `?sandbox=1` for the sandbox account):
+
+| Method | Path | Does |
+|--------|------|------|
+| GET  | `/emulator/state`  | Batch, answered counts per file, settings, recent history |
+| POST | `/emulator/reset`  | Forget the account's state |
+| POST | `/emulator/config` | JSON `{lifecycle, autoRelease, pendingBatches}` |
+
+`autoRelease` (default on) releases a new batch whenever the previous one is
+complete. Turn it off and set `pendingBatches` to control how many more
+batches DROP has before it answers "no new data". `lifecycle: false` restores
+the old stateless behavior (any well-formed file is accepted).
+
 ### Edge-case test keys
 
 Beyond the two happy-path keys, `X-API-KEY` also selects opt-in edge-case

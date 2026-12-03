@@ -7,13 +7,18 @@
 import { existsSync } from "node:fs";
 import { type DownloadOpts, streamZip } from "./archive";
 import { requireApiKey } from "./auth";
+import { applyFile, checkFile, decideDownload, idOffset, noteSubmittedName } from "./batch";
 import { config } from "./config";
 import { LIST_TYPES, ListType, parseLists } from "./lists";
 import { logRequest, startTimer } from "./logger";
-import { persistUpload } from "./persist";
-import { listFilePath } from "./seed";
+import { type FileOutcome, persistUpload } from "./persist";
+import { listFilePath, seededCount } from "./seed";
+import { accountKey, record, withAccount } from "./state";
 import { edgeCaseFor, shouldRejectAsDuplicate } from "./testBehaviors";
-import { processUpload, type UploadResponse } from "./upload";
+import { type FileResult, processUpload, type UploadResponse } from "./upload";
+
+const NO_DATA_MESSAGE = "No new data available for this download.";
+const INCOMPLETE_MESSAGE = "Previous download's response CSV(s) not fully uploaded yet.";
 
 /** Edge-case download responses selected by X-API-KEY (see testBehaviors.ts). */
 function edgeCaseDownloadResponse(
@@ -21,12 +26,9 @@ function edgeCaseDownloadResponse(
 ): Response | null {
   switch (behavior) {
     case "no_data":
-      return Response.json({ message: "No new data available for this download." });
+      return Response.json({ message: NO_DATA_MESSAGE });
     case "batch_incomplete":
-      return Response.json(
-        { message: "Previous download's response CSV(s) not fully uploaded yet." },
-        { status: 409 },
-      );
+      return Response.json({ message: INCOMPLETE_MESSAGE }, { status: 409 });
     case "building":
       return Response.json(
         { message: "Archive is still building." },
@@ -51,7 +53,7 @@ function parseCount(raw: string | null, name: string): number | undefined {
   return n;
 }
 
-export function handleDownload(req: Request): Response {
+export async function handleDownload(req: Request): Promise<Response> {
   const start = startTimer();
 
   const unauthorized = requireApiKey(req);
@@ -105,6 +107,23 @@ export function handleDownload(req: Request): Response {
       { status: 500 },
     );
   }
+
+  const seeded = seededCount();
+  const matching = opts.limit === undefined ? seeded : Math.min(opts.limit, seeded);
+  const decision = await withAccount(accountKey(req), (state) =>
+    state.settings.lifecycle
+      ? decideDownload(state, lists, { matching, missing: opts.missing ?? 0, seeded }, new Date())
+      : null,
+  );
+  if (decision?.kind === "incomplete") {
+    logRequest(req, 409, start, "batch-incomplete");
+    return Response.json({ message: INCOMPLETE_MESSAGE }, { status: 409 });
+  }
+  if (decision?.kind === "no_data") {
+    logRequest(req, 200, start, "no-data");
+    return Response.json({ message: NO_DATA_MESSAGE });
+  }
+  if (decision?.kind === "release") opts.idOffset = idOffset(decision.batch.seq);
 
   // Hash and stream the archive on the fly — no prebuilt file.
   logRequest(req, 200, start, `lists=${lists.length}`);
@@ -161,17 +180,34 @@ export async function handleUpload(
     return Response.json(response);
   }
 
-  const { response, outcomes } = await processUpload(files, mode);
+  const parsed = await processUpload(files, mode);
+  const outcomes = await withAccount(accountKey(req), (state) => {
+    // Edge-case keys script their own replies, so they skip the lifecycle.
+    if (!state.settings.lifecycle || edge) return parsed.outcomes;
+    return parsed.outcomes.map((outcome): FileOutcome => {
+      if (!outcome.accepted) {
+        noteSubmittedName(state, outcome.fileName);
+        return outcome;
+      }
+      const check = checkFile(state, mode, outcome.fileName, outcome.rows);
+      noteSubmittedName(state, outcome.fileName);
+      if (check.error || !check.list) {
+        record(state, mode === "new" ? "upload" : "amend", `rejected ${outcome.fileName}: ${check.error}`);
+        return { ...outcome, accepted: false, message: check.error ?? "Rejected.", rows: [] };
+      }
+      applyFile(state, mode, check.list, outcome.rows);
+      record(state, mode === "new" ? "upload" : "amend", `accepted ${outcome.fileName} (${outcome.rows.length} rows)`);
+      return outcome;
+    });
+  });
+  const response = toResponse(mode, outcomes);
 
   // Record to Postgres when DATABASE_URL is set (no-op otherwise). Persistence
   // failure must not break the emulator's response — log and carry on.
   const sandbox = new URL(req.url).pathname.startsWith("/sandbox");
   let persisted = false;
   try {
-    persisted = await persistUpload(
-      { mode, brokerId: config.dataBrokerId, sandbox },
-      outcomes,
-    );
+    persisted = await persistUpload({ mode, brokerId: config.dataBrokerId, sandbox }, outcomes);
   } catch (e) {
     console.error("[caldrop] persist failed:", (e as Error).message);
   }
@@ -184,4 +220,14 @@ export async function handleUpload(
       (persisted ? " persisted" : ""),
   );
   return Response.json(response);
+}
+
+function toResponse(mode: "new" | "amend", outcomes: FileOutcome[]): UploadResponse {
+  const pick = (accepted: boolean): FileResult[] =>
+    outcomes
+      .filter((o) => o.accepted === accepted)
+      .map((o) => ({ fileName: o.fileName, message: o.message }));
+  const accepted = pick(true);
+  const rejected = pick(false);
+  return { mode, acceptedCount: accepted.length, rejectedCount: rejected.length, accepted, rejected };
 }

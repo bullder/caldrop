@@ -36,6 +36,8 @@ export interface DownloadOpts {
   limit?: number;
   /** Synthetic rows absent from the dataset, per list. Default: 1. */
   missing?: number;
+  /** Added to every Id, so each batch serves Ids no earlier batch used. */
+  idOffset?: number;
 }
 
 /**
@@ -49,11 +51,12 @@ async function pushMatchingRows(
   entry: ZipDeflate,
   listType: ListType,
   limit: number | undefined,
+  idOffset: number,
   encoder: TextEncoder,
 ): Promise<void> {
   const file = listFilePath(listType);
 
-  if (limit === undefined) {
+  if (limit === undefined && idOffset === 0) {
     await new Promise<void>((resolve, reject) => {
       const rs = createReadStream(file);
       rs.on("data", (c) => {
@@ -79,8 +82,13 @@ async function pushMatchingRows(
       seen = 0;
       continue;
     }
-    if (seen >= limit) break;
-    buf += `${line}\n`;
+    if (limit !== undefined && seen >= limit) break;
+    if (idOffset === 0) {
+      buf += `${line}\n`;
+    } else {
+      const comma = line.indexOf(",");
+      buf += `${Number(line.slice(0, comma)) + idOffset}${line.slice(comma)}\n`;
+    }
     seen++;
     if (buf.length >= FLUSH_BYTES) {
       entry.push(encoder.encode(buf), false);
@@ -106,6 +114,7 @@ export function streamZip(
   const encoder = new TextEncoder();
   const count = seededCount();
   const missingCount = Math.max(0, opts.missing ?? 1);
+  const offset = opts.idOffset ?? 0;
   const limit =
     opts.limit === undefined ? undefined : Math.max(0, Math.min(opts.limit, count));
 
@@ -127,7 +136,7 @@ export function streamZip(
           entry.mtime = FIXED_MTIME;
           zip.add(entry);
 
-          await pushMatchingRows(entry, listType, limit, encoder);
+          await pushMatchingRows(entry, listType, limit, offset, encoder);
 
           // Missing rows: synthetic personas with Ids beyond the seeded range,
           // shared across lists (seeded deterministically). This final push
@@ -135,7 +144,7 @@ export function streamZip(
           let tail = "";
           for (let m = 0; m < missingCount; m++) {
             const missingPersona = generatePersona(count + m, makeLcg(SYNTHETIC_SEED + m));
-            tail += `${count + 1 + m},${hashFor(missingPersona, listType)}\n`;
+            tail += `${offset + count + 1 + m},${hashFor(missingPersona, listType)}\n`;
           }
           entry.push(encoder.encode(tail), true);
         }
