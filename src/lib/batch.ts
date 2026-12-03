@@ -12,6 +12,7 @@
  * - A filename can be used once per download, on either endpoint.
  */
 
+import { deadlineFor, slaDays } from "./clock";
 import { config } from "./config";
 import { fileLabel, LIST_TYPES, ListType } from "./lists";
 import type { ParsedRow } from "./persist";
@@ -56,6 +57,7 @@ export function decideDownload(
   lists: ListType[],
   rows: { matching: number; missing: number; seeded: number },
   now: Date,
+  fileDate: string = config.fileDate,
 ): DownloadDecision {
   const { matching, missing, seeded } = rows;
   if (state.batch && !batchComplete(state.batch)) {
@@ -76,11 +78,19 @@ export function decideDownload(
   if (missing > 0) ranges.push([offset + seeded + 1, offset + seeded + missing]);
   const files: BatchFile[] = lists.map((list) => ({
     list,
-    fileName: `${config.fileDate}_${config.dataBrokerId}_${fileLabel(list)}.csv`,
+    fileName: `${fileDate}_${config.dataBrokerId}_${fileLabel(list)}.csv`,
     ranges,
     answered: [],
   }));
-  const batch: Batch = { seq, releasedAt: now.toISOString(), files, submittedNames: [], acceptedNames: [] };
+  const batch: Batch = {
+    seq,
+    releasedAt: now.toISOString(),
+    deadline: deadlineFor(now).toISOString(),
+    slaDays: slaDays(now),
+    files,
+    submittedNames: [],
+    acceptedNames: [],
+  };
   state.batchSeq = seq;
   state.batch = batch;
   record(state, "download", `released batch ${seq}: ${lists.length} files, ${matching + missing} Ids each`);
@@ -165,6 +175,23 @@ export function checkFile(
     }
   }
   return { error: null, list };
+}
+
+/**
+ * Cancelled requests to report in the removed-identifiers file: the first
+ * `count` Ids each list served in the previous batch. Empty for batch 1.
+ */
+export function removedFromPrevious(
+  batch: Batch,
+  count: number,
+): { list: ListType; id: number; row: number }[] {
+  if (batch.seq <= 1 || count <= 0) return [];
+  const offset = idOffset(batch.seq - 1);
+  const out: { list: ListType; id: number; row: number }[] = [];
+  for (const file of batch.files) {
+    for (let row = 0; row < count; row++) out.push({ list: file.list, id: offset + row + 1, row });
+  }
+  return out;
 }
 
 /** Record a filename as used for the open download (accepted or not). */

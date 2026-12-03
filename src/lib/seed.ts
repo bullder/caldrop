@@ -275,8 +275,12 @@ export function buildPeople(count: number = TARGET_COUNT): PersonaCollection {
 // Status codes the upload endpoints accept (spec StatusCode enum).
 export const VALID_STATUS = new Set([2, 3, 4, 5]);
 
-export function fileName(listType: ListType): string {
-  return `${config.fileDate}_${config.dataBrokerId}_${fileLabel(listType)}.csv`;
+export function fileName(listType: ListType, fileDate: string = config.fileDate): string {
+  return `${fileDate}_${config.dataBrokerId}_${fileLabel(listType)}.csv`;
+}
+
+export function removedFileName(fileDate: string = config.fileDate): string {
+  return `${fileDate}_${config.dataBrokerId}_RemovedIdentifiers.csv`;
 }
 
 /** Directory holding the prerendered per-list hashed CSVs. */

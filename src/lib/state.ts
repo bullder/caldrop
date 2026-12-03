@@ -25,6 +25,9 @@ export interface BatchFile {
 export interface Batch {
   seq: number;
   releasedAt: string;
+  /** releasedAt plus the processing window in force on its Pacific date. */
+  deadline: string;
+  slaDays: number;
   files: BatchFile[];
   /** Every filename submitted (either endpoint) while this batch was open. */
   submittedNames: string[];

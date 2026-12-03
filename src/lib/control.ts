@@ -6,6 +6,7 @@
 
 import { requireApiKey } from "./auth";
 import { batchComplete } from "./batch";
+import { parseInstant } from "./clock";
 import { armFaults, parseFaults } from "./faults";
 import {
   type AccountState,
@@ -24,6 +25,8 @@ export function describeState(account: string, state: AccountState) {
     batch: batch && {
       seq: batch.seq,
       releasedAt: batch.releasedAt,
+      deadline: batch.deadline,
+      slaDays: batch.slaDays,
       complete: batchComplete(batch),
       files: batch.files.map((f) => ({
         list: f.list,
@@ -70,6 +73,10 @@ interface ConfigBody {
   faults?: string;
   /** Drop every armed fault before arming `faults`. */
   clearFaults?: boolean;
+  /** Fixed emulator time (ISO 8601); null returns to the real clock. */
+  clock?: string | null;
+  /** Where to POST drp.batch.completed; null stops notifications. */
+  webhookUrl?: string | null;
 }
 
 const BOOLEAN_SETTINGS = ["lifecycle", "autoRelease", "capCountsRejected"] as const;
@@ -96,8 +103,17 @@ export async function handleConfig(req: Request): Promise<Response> {
   } catch (e) {
     return Response.json({ detail: (e as Error).message }, { status: 400 });
   }
+  let clock: string | null | undefined;
+  try {
+    clock = typeof body.clock === "string" ? parseInstant(body.clock).toISOString() : body.clock;
+    if (typeof body.webhookUrl === "string") new URL(body.webhookUrl);
+  } catch (e) {
+    return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
   const account = accountKey(req);
   const state = await withAccount(account, (s) => {
+    if (clock !== undefined) s.clock = clock;
+    if (body.webhookUrl !== undefined) s.webhookUrl = body.webhookUrl;
     for (const key of BOOLEAN_SETTINGS) {
       const value = body[key];
       if (typeof value === "boolean") s.settings[key] = value;

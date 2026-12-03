@@ -109,6 +109,24 @@ Spec 1.3.0 limits, adjustable through `/emulator/config` for tests:
 The status codes for the limits and the early-submit `409` are this
 emulator's assumptions: the spec doesn't say what DROP returns.
 
+### Clock, deadlines, removed identifiers and notifications
+
+- **Clock:** `POST /emulator/config {"clock": "2027-01-05T17:00:00Z"}` fixes the
+  account's time (`null` returns to the real clock); an `X-Emulator-Now` header
+  overrides it for one request. The clock dates each released batch, names its
+  files by the Pacific date and runs the validation window.
+- **Deadline oracle:** `GET /emulator/state` shows each batch's `slaDays` and
+  `deadline`: 45 days for a batch downloaded before January 1, 2027 (Pacific),
+  30 days from then on (AB 883). Compare a client's deadline against it.
+- **Removed identifiers:** `GET /data/download?removed=N` adds
+  `<date>_<broker>_RemovedIdentifiers.csv` (`Id,Hash,ListType`) listing the
+  first N Ids of each list from the previous batch, as if those requests were
+  cancelled. It needs no answer and is header-only on batch 1.
+- **Batch completed:** with `{"webhookUrl": "https://..."}`, the emulator POSTs
+  `{"eventType": "drp.batch.completed", "dataBrokerId", "batchId", "completedAt"}`
+  when the last Id of a batch is answered. The result lands in the history.
+  The field names are this emulator's reading of spec 1.3.0.
+
 ### Edge-case test keys
 
 Beyond the two happy-path keys, `X-API-KEY` also selects opt-in edge-case

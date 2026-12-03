@@ -5,9 +5,18 @@
  */
 
 import { existsSync } from "node:fs";
-import { type DownloadOpts, streamZip } from "./archive";
+import { type DownloadOpts, hashesAt, streamZip } from "./archive";
 import { requireApiKey } from "./auth";
-import { applyFile, checkFile, decideDownload, idOffset, noteSubmittedName } from "./batch";
+import {
+  applyFile,
+  batchComplete,
+  checkFile,
+  decideDownload,
+  idOffset,
+  noteSubmittedName,
+  removedFromPrevious,
+} from "./batch";
+import { fileDateFor, nowFor, parseInstant } from "./clock";
 import { config } from "./config";
 import { armFaults, parseFaults, takeFault } from "./faults";
 import { LIST_TYPES, ListType, parseLists } from "./lists";
@@ -16,6 +25,7 @@ import { type FileOutcome, persistUpload } from "./persist";
 import { listFilePath, seededCount } from "./seed";
 import { type AccountState, accountKey, record, withAccount } from "./state";
 import { edgeCaseFor, shouldRejectAsDuplicate } from "./testBehaviors";
+import { batchCompletedEvent, deliver } from "./webhook";
 import { type FileResult, processUpload, type UploadResponse } from "./upload";
 
 const NO_DATA_MESSAGE = "No new data available for this download.";
@@ -59,6 +69,23 @@ function badFaultHeader(req: Request): Response | null {
   } catch (e) {
     return Response.json({ detail: (e as Error).message }, { status: 400 });
   }
+}
+
+/** 400 for an X-Emulator-Now header that isn't a time, else null. */
+function badNowHeader(req: Request): Response | null {
+  const raw = req.headers.get("x-emulator-now");
+  if (!raw) return null;
+  try {
+    parseInstant(raw);
+    return null;
+  } catch (e) {
+    return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
+}
+
+/** File date for a release: the emulator clock's when one is set. */
+function fileDateOf(req: Request, state: AccountState, now: Date): string {
+  return req.headers.get("x-emulator-now") || state.clock ? fileDateFor(now) : config.fileDate;
 }
 
 function armHeaderFaults(req: Request, state: AccountState): void {
@@ -109,6 +136,7 @@ export async function handleDownload(req: Request): Promise<Response> {
 
   // Optional ?limit= caps matching rows per list; ?missing= sets synthetic rows.
   let opts: DownloadOpts;
+  let removed: number | undefined;
   try {
     opts = {
       limit: parseCount(params.get("limit"), "limit"),
@@ -116,15 +144,16 @@ export async function handleDownload(req: Request): Promise<Response> {
       // non-matching rows. ?missing=N adds them.
       missing: parseCount(params.get("missing"), "missing") ?? 0,
     };
+    removed = parseCount(params.get("removed"), "removed");
   } catch (e) {
     logRequest(req, 400, start);
     return Response.json({ detail: (e as Error).message }, { status: 400 });
   }
 
-  const badFault = badFaultHeader(req);
-  if (badFault) {
-    logRequest(req, 400, start, "bad-fault");
-    return badFault;
+  const badHeader = badFaultHeader(req) ?? badNowHeader(req);
+  if (badHeader) {
+    logRequest(req, 400, start, "bad-header");
+    return badHeader;
   }
 
   // The download streams the prerendered per-list CSVs, so gate on those (the
@@ -144,7 +173,12 @@ export async function handleDownload(req: Request): Promise<Response> {
     if (takeFault(state, "download:429")) return { kind: "rate_limited" as const };
     if (takeFault(state, "download:building")) return { kind: "building" as const };
     if (!state.settings.lifecycle) return null;
-    return decideDownload(state, lists, { matching, missing: opts.missing ?? 0, seeded }, new Date());
+    const now = nowFor(req, state.clock);
+    const fileDate = fileDateOf(req, state, now);
+    const result = decideDownload(state, lists, { matching, missing: opts.missing ?? 0, seeded }, now, fileDate);
+    return result.kind === "release"
+      ? { ...result, fileDate, removed: removedFromPrevious(result.batch, Math.min(removed ?? 0, matching)) }
+      : result;
   });
   if (decision?.kind === "rate_limited") {
     logRequest(req, 429, start, "fault=download:429");
@@ -162,7 +196,11 @@ export async function handleDownload(req: Request): Promise<Response> {
     logRequest(req, 200, start, "no-data");
     return Response.json({ message: NO_DATA_MESSAGE });
   }
-  if (decision?.kind === "release") opts.idOffset = idOffset(decision.batch.seq);
+  if (decision?.kind === "release") {
+    opts.idOffset = idOffset(decision.batch.seq);
+    opts.fileDate = decision.fileDate;
+    if (removed !== undefined) opts.removed = await removedRows(decision.removed);
+  }
 
   // Hash and stream the archive on the fly — no prebuilt file.
   logRequest(req, 200, start, `lists=${lists.length}`);
@@ -174,13 +212,31 @@ export async function handleDownload(req: Request): Promise<Response> {
   });
 }
 
+async function removedRows(
+  wanted: ReturnType<typeof removedFromPrevious>,
+): Promise<NonNullable<DownloadOpts["removed"]>> {
+  const out: NonNullable<DownloadOpts["removed"]> = [];
+  for (const list of new Set(wanted.map((w) => w.list))) {
+    const mine = wanted.filter((w) => w.list === list);
+    const hashes = await hashesAt(list, mine.map((w) => w.row));
+    for (const w of mine) out.push({ id: w.id, hash: hashes.get(w.row) ?? "", list });
+  }
+  return out;
+}
+
 type UploadResult =
   | { kind: "too_many"; detail: string }
   | { kind: "too_large"; detail: string }
   | { kind: "validating" }
   | { kind: "rate_limited" }
   | { kind: "lost" }
-  | { kind: "processed"; outcomes: FileOutcome[]; loseResponse: boolean };
+  | {
+      kind: "processed";
+      outcomes: FileOutcome[];
+      loseResponse: boolean;
+      /** Batch this request completed, with where to notify, if anywhere. */
+      completed: { seq: number; at: Date; webhookUrl: string } | null;
+    };
 
 export async function handleUpload(
   req: Request,
@@ -213,19 +269,20 @@ export async function handleUpload(
     return Response.json(rejectedOnly(mode, name, message));
   }
 
-  const badFault = badFaultHeader(req);
-  if (badFault) {
-    logRequest(req, 400, start, "bad-fault");
-    return badFault;
+  const badHeader = badFaultHeader(req) ?? badNowHeader(req);
+  if (badHeader) {
+    logRequest(req, 400, start, "bad-header");
+    return badHeader;
   }
 
   const parsed = await processUpload(files, mode);
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
-  const now = new Date();
   const kind = mode === "new" ? "upload" : "amend";
+  const account = accountKey(req);
 
-  const result = await withAccount(accountKey(req), (state): UploadResult => {
+  const result = await withAccount(account, (state): UploadResult => {
     armHeaderFaults(req, state);
+    const now = nowFor(req, state.clock);
     const { settings } = state;
     if (files.length > settings.maxFilesPerRequest) {
       return {
@@ -247,6 +304,7 @@ export async function handleUpload(
     if (takeFault(state, "upload:429")) return { kind: "rate_limited" };
     if (takeFault(state, "upload:drop-before-record")) return { kind: "lost" };
 
+    const wasComplete = state.batch ? batchComplete(state.batch) : true;
     // Edge-case keys script their own replies, so they skip the lifecycle.
     const outcomes =
       !settings.lifecycle || edge
@@ -255,8 +313,24 @@ export async function handleUpload(
     if (settings.validationSeconds > 0 && outcomes.some((o) => o.accepted)) {
       state.validatingUntil = new Date(now.getTime() + settings.validationSeconds * 1000).toISOString();
     }
-    return { kind: "processed", outcomes, loseResponse: takeFault(state, "upload:lose-response") };
+    const nowComplete = state.batch ? batchComplete(state.batch) : true;
+    const completed =
+      state.batch && !wasComplete && nowComplete && state.webhookUrl
+        ? { seq: state.batch.seq, at: now, webhookUrl: state.webhookUrl }
+        : null;
+    return {
+      kind: "processed",
+      outcomes,
+      loseResponse: takeFault(state, "upload:lose-response"),
+      completed,
+    };
   });
+
+  if (result.kind === "processed" && result.completed) {
+    const { seq, at, webhookUrl } = result.completed;
+    const outcome = await deliver(webhookUrl, batchCompletedEvent(seq, at));
+    await withAccount(account, (state) => record(state, "webhook", outcome));
+  }
 
   if (result.kind === "too_many" || result.kind === "too_large") {
     const status = result.kind === "too_large" ? 413 : 400;

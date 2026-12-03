@@ -18,6 +18,7 @@ import {
   generatePersona,
   listFilePath,
   makeLcg,
+  removedFileName,
   seededCount,
 } from "./seed";
 
@@ -38,6 +39,27 @@ export interface DownloadOpts {
   missing?: number;
   /** Added to every Id, so each batch serves Ids no earlier batch used. */
   idOffset?: number;
+  /** YYYYMMDD in the entry names. Default: config.fileDate. */
+  fileDate?: string;
+  /** Rows of a removed-identifiers file (`Id,Hash,ListType`); omitted when undefined. */
+  removed?: { id: number; hash: string; list: ListType }[];
+}
+
+/** Hash on each 0-based data row of a list's prerendered CSV. */
+export async function hashesAt(listType: ListType, rows: number[]): Promise<Map<number, string>> {
+  const wanted = new Set(rows);
+  const out = new Map<number, string>();
+  if (wanted.size === 0) return out;
+  const last = Math.max(...wanted);
+  const rl = createInterface({ input: createReadStream(listFilePath(listType)), crlfDelay: Infinity });
+  let row = -1;
+  for await (const line of rl) {
+    if (row >= 0 && wanted.has(row)) out.set(row, line.slice(line.indexOf(",") + 1));
+    row++;
+    if (row > last) break;
+  }
+  rl.close();
+  return out;
 }
 
 /**
@@ -131,7 +153,7 @@ export function streamZip(
 
       try {
         for (const listType of lists) {
-          const entry = new ZipDeflate(fileName(listType), { level: 6 });
+          const entry = new ZipDeflate(fileName(listType, opts.fileDate), { level: 6 });
           // mtime is a settable property (not in the constructor's options type).
           entry.mtime = FIXED_MTIME;
           zip.add(entry);
@@ -147,6 +169,13 @@ export function streamZip(
             tail += `${offset + count + 1 + m},${hashFor(missingPersona, listType)}\n`;
           }
           entry.push(encoder.encode(tail), true);
+        }
+        if (opts.removed) {
+          const entry = new ZipDeflate(removedFileName(opts.fileDate), { level: 6 });
+          entry.mtime = FIXED_MTIME;
+          zip.add(entry);
+          const body = opts.removed.map((r) => `${r.id},${r.hash},${r.list}\n`).join("");
+          entry.push(encoder.encode(`Id,Hash,ListType\n${body}`), true);
         }
         zip.end();
       } catch (e) {
