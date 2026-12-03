@@ -43,7 +43,7 @@ function inRanges(ranges: IdRange[], id: number): boolean {
 }
 
 export type DownloadDecision =
-  | { kind: "release"; batch: Batch }
+  | { kind: "release"; batch: Batch; previous: Batch | null }
   | { kind: "incomplete" }
   | { kind: "no_data" };
 
@@ -71,6 +71,7 @@ export function decideDownload(
   }
   if (state.batch && !settings.autoRelease) settings.pendingBatches -= 1;
 
+  const previous = state.batch;
   const seq = state.batchSeq + 1;
   const offset = idOffset(seq);
   const ranges: IdRange[] = [];
@@ -94,7 +95,7 @@ export function decideDownload(
   state.batchSeq = seq;
   state.batch = batch;
   record(state, "download", `released batch ${seq}: ${lists.length} files, ${matching + missing} Ids each`);
-  return { kind: "release", batch };
+  return { kind: "release", batch, previous };
 }
 
 /** The list a response filename answers, or null when it names none. */
@@ -179,18 +180,25 @@ export function checkFile(
 }
 
 /**
- * Cancelled requests to report in the removed-identifiers file: the first
- * `count` Ids each list served in the previous batch. Empty for batch 1.
+ * Cancelled requests to report in the removed-identifiers file: up to `count`
+ * of the seeded Ids each list of the previous batch actually served, with the
+ * seeded row each Id hashes. Empty when there was no previous batch.
  */
 export function removedFromPrevious(
-  batch: Batch,
+  previous: Batch | null,
   count: number,
 ): { list: ListType; id: number; row: number }[] {
-  if (batch.seq <= 1 || count <= 0) return [];
-  const offset = idOffset(batch.seq - 1);
+  if (!previous || count <= 0) return [];
+  const offset = idOffset(previous.seq);
   const out: { list: ListType; id: number; row: number }[] = [];
-  for (const file of batch.files) {
-    for (let row = 0; row < count; row++) out.push({ list: file.list, id: offset + row + 1, row });
+  for (const file of previous.files) {
+    // The first range holds the seeded rows; later ones are synthetic.
+    const seeded = file.ranges[0];
+    if (!seeded || seeded[0] !== offset + 1) continue;
+    const served = seeded[1] - seeded[0] + 1;
+    for (let row = 0; row < Math.min(count, served); row++) {
+      out.push({ list: file.list, id: offset + row + 1, row });
+    }
   }
   return out;
 }

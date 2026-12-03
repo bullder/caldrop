@@ -7,6 +7,7 @@
 import { requireApiKey } from "./auth";
 import { batchComplete } from "./batch";
 import { parseInstant } from "./clock";
+import { checkWebhookUrl } from "./egress";
 import { armFaults, parseFaults } from "./faults";
 import {
   type AccountState,
@@ -106,7 +107,7 @@ export async function handleConfig(req: Request): Promise<Response> {
   let clock: string | null | undefined;
   try {
     clock = typeof body.clock === "string" ? parseInstant(body.clock).toISOString() : body.clock;
-    if (typeof body.webhookUrl === "string") new URL(body.webhookUrl);
+    if (typeof body.webhookUrl === "string") checkWebhookUrl(body.webhookUrl);
   } catch (e) {
     return Response.json({ detail: (e as Error).message }, { status: 400 });
   }
