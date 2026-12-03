@@ -132,7 +132,11 @@ interface Store {
   accounts(): Promise<string[]>;
 }
 
-const memory = new Map<string, AccountState>();
+// On globalThis because Next bundles each route separately: a module-level Map
+// would give every route its own copy of the state.
+const shared = globalThis as typeof globalThis & { __caldropState?: Map<string, AccountState> };
+shared.__caldropState ??= new Map<string, AccountState>();
+const memory = shared.__caldropState;
 
 const memoryStore: Store = {
   async load(account) {
