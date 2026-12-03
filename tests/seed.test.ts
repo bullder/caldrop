@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ListType } from "@/lib/lists";
 import { hashFor } from "@/lib/persona";
-import { buildPeople } from "@/lib/seed";
+import { buildPeople, SPEC_13_PERSONAS } from "@/lib/seed";
 
 // EMAIL hashes copied from fidesplus fides_uploads/demo_drop/demo_drop_seed.ipynb,
 // which seeds the first 500 personas of the seed stream into the warehouse.
@@ -41,5 +41,13 @@ describe("buildPeople (default)", () => {
 
   it("is prefix-stable, so a smaller seed matches its head", () => {
     expect(buildPeople(25).ids).toEqual(people.ids.slice(0, 25));
+  });
+});
+
+describe("spec 1.3 personas", () => {
+  it("land on filler rows 1-6 of every seed", () => {
+    const people = buildPeople(25);
+    expect(people.personas.slice(1, 7)).toEqual(SPEC_13_PERSONAS);
+    expect(new Set(people.ids).size).toBe(25);
   });
 });
