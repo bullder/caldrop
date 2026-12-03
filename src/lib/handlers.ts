@@ -177,7 +177,7 @@ export async function handleDownload(req: Request): Promise<Response> {
     const fileDate = fileDateOf(req, state, now);
     const result = decideDownload(state, lists, { matching, missing: opts.missing ?? 0, seeded }, now, fileDate);
     return result.kind === "release"
-      ? { ...result, fileDate, removed: removedFromPrevious(result.batch, Math.min(removed ?? 0, matching)) }
+      ? { ...result, fileDate, removed: removedFromPrevious(result.previous, removed ?? 0) }
       : result;
   });
   if (decision?.kind === "rate_limited") {

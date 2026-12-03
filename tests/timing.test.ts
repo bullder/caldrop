@@ -93,6 +93,17 @@ describe("removed identifiers", () => {
     ]);
   });
 
+  it("reports the previous batch's lists, not the ones requested now", async () => {
+    await get("?lists=EMAIL&limit=2");
+    await answer(responseName("Email"), "Id,Status\n1,3\n2,3\n");
+    const zip = unzipSync(new Uint8Array(await (await get("?lists=PHONE&limit=5&removed=4")).arrayBuffer()));
+    const removed = parseCsv(new TextDecoder().decode(zip["20260312_4821_RemovedIdentifiers.csv"])).slice(1);
+    expect(removed.map((r) => [r[0], r[2]])).toEqual([
+      ["1", "EMAIL"],
+      ["2", "EMAIL"],
+    ]);
+  });
+
   it("is header-only on the first batch and doesn't need an answer", async () => {
     const zip = unzipSync(new Uint8Array(await (await get("?lists=EMAIL&limit=2&removed=3")).arrayBuffer()));
     expect(new TextDecoder().decode(zip["20260312_4821_RemovedIdentifiers.csv"])).toBe("Id,Hash,ListType\n");
