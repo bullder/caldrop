@@ -5,6 +5,7 @@
  */
 
 import { config } from "./config";
+import { assertPublicDestination, checkWebhookUrl } from "./egress";
 
 export interface BatchCompletedEvent {
   eventType: "drp.batch.completed";
@@ -27,10 +28,14 @@ const TIMEOUT_MS = 3000;
 /** POST the event; resolves to a one-line outcome for the history. */
 export async function deliver(url: string, event: BatchCompletedEvent): Promise<string> {
   try {
-    const res = await fetch(url, {
+    const target = checkWebhookUrl(url);
+    await assertPublicDestination(target);
+    const res = await fetch(target, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(event),
+      // A redirect could lead anywhere, including a private address.
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return `${event.eventType} batch ${event.batchId} -> ${res.status}`;

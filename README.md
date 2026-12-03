@@ -119,13 +119,17 @@ emulator's assumptions: the spec doesn't say what DROP returns.
   `deadline`: 45 days for a batch downloaded before January 1, 2027 (Pacific),
   30 days from then on (AB 883). Compare a client's deadline against it.
 - **Removed identifiers:** `GET /data/download?removed=N` adds
-  `<date>_<broker>_RemovedIdentifiers.csv` (`Id,Hash,ListType`) listing the
-  first N Ids of each list from the previous batch, as if those requests were
-  cancelled. It needs no answer and is header-only on batch 1.
+  `<date>_<broker>_RemovedIdentifiers.csv` (`Id,Hash,ListType`) listing up to
+  N seeded Ids of each list the previous batch served, as if those requests
+  were cancelled. It needs no answer and is header-only on batch 1.
 - **Batch completed:** with `{"webhookUrl": "https://..."}`, the emulator POSTs
   `{"eventType": "drp.batch.completed", "dataBrokerId", "batchId", "completedAt"}`
   when the last Id of a batch is answered. The result lands in the history.
   The field names are this emulator's reading of spec 1.3.0.
+  Deployed (on Vercel), the URL must be https and resolve to a public address,
+  checked again before each send, and redirects aren't followed. Run locally
+  (or with `CALDROP_ALLOW_PRIVATE_WEBHOOKS=1`), http and private addresses such
+  as `localhost` are allowed.
 
 ### Edge-case test keys
 
