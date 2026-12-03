@@ -52,7 +52,10 @@ export function edgeCaseFor(req: Request): EdgeCaseKey | null {
 // on server restart, which is fine for a dev-only emulator (mirrors the
 // real DROP behavior of "already uploaded for the current download", where
 // a fresh process is a fresh "download").
-const seenOnce = new Set<string>();
+// On globalThis so every route bundle shares one copy (see state.ts).
+const shared = globalThis as typeof globalThis & { __caldropSeenOnce?: Set<string> };
+shared.__caldropSeenOnce ??= new Set<string>();
+const seenOnce = shared.__caldropSeenOnce;
 
 export function shouldRejectAsDuplicate(apiKey: string, fileName: string): boolean {
   const cacheKey = `${apiKey}:${fileName}`;

@@ -1,5 +1,6 @@
 /** Upload / amend CSV validation and response shaping. */
 
+import { DUPLICATE_NAME_MESSAGE } from "./batch";
 import { parseCsv } from "./csv";
 import type { FileOutcome, ParsedRow } from "./persist";
 import { VALID_STATUS } from "./seed";
@@ -89,7 +90,7 @@ export async function processUpload(
     const name = f.name || "unnamed.csv";
 
     if (seen.has(name)) {
-      const message = "You already uploaded a file with the same filename for this run.";
+      const message = DUPLICATE_NAME_MESSAGE;
       rejected.push({ fileName: name, message });
       outcomes.push({ fileName: name, accepted: false, message, rows: [] });
       continue;

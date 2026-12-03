@@ -45,6 +45,88 @@ identical behavior:
 
 `/preview` is dev-only and is **not** mirrored under `/sandbox`.
 
+### Batch lifecycle (spec 1.3.0)
+
+Each account (one `X-API-KEY` on the live or `/sandbox` surface) has its own
+batch state, kept in memory or, with `DATABASE_URL`, in Postgres:
+
+- `GET /data/download` releases a batch only when every Id of the previous one
+  has an accepted status from `/data/upload`; until then it answers `409`.
+  With nothing queued it answers `200 {"message": ...}` (no new data).
+- Batch N serves Ids offset by `(N-1) * 1,000,000`, so Ids never repeat.
+- `/data/upload` sends an Id's first status: the Id must be in the open batch
+  and not answered yet. Rejected records go back through upload under a new
+  filename (`<YYYYMMDD>_<broker>_<List>_<suffix>.csv`).
+- `/data/amend` changes an Id that already has an accepted status, from this
+  batch or an earlier one.
+- A filename can be used once per download on either endpoint, rejected or
+  not ("A file with this name was already uploaded for the current download.
+  Use a unique suffix and try again.").
+
+Control endpoints (same `X-API-KEY`; add `?sandbox=1` for the sandbox account):
+
+| Method | Path | Does |
+|--------|------|------|
+| GET  | `/emulator/state`  | Batch, answered counts per file, settings, recent history |
+| POST | `/emulator/reset`  | Forget the account's state |
+| POST | `/emulator/config` | JSON `{lifecycle, autoRelease, pendingBatches}` |
+
+`autoRelease` (default on) releases a new batch whenever the previous one is
+complete. Turn it off and set `pendingBatches` to control how many more
+batches DROP has before it answers "no new data". `lifecycle: false` restores
+the old stateless behavior (any well-formed file is accepted).
+
+### Fault injection and spec limits
+
+Arm a fault for the next N matching requests of an account, per request with
+the `X-Emulator-Fault` header or ahead of time with
+`POST /emulator/config {"faults": "..."}` (for clients that can't add
+headers). Syntax: `name` or `name*N`, joined by `;`.
+
+| Fault | Effect |
+|-------|--------|
+| `download:building` | `202` + `Retry-After`; no batch released |
+| `download:429` | `429` + `Retry-After`; no batch released |
+| `upload:lose-response` | Validates and records the upload, then answers `504` (reply lost) |
+| `upload:drop-before-record` | `504` without recording anything |
+| `upload:429` | `429` + `Retry-After` without recording anything |
+| `upload:early-submit` | `409`: the previous request is still being validated |
+| `upload:partial-accept` | Rejects the last file of the request at record-level validation |
+
+`upload:*` faults apply to `/data/amend` too. `"clearFaults": true` drops any
+still armed.
+
+Spec 1.3.0 limits, adjustable through `/emulator/config` for tests:
+
+| Setting | Default | Over the limit |
+|---------|---------|----------------|
+| `maxFilesPerRequest` | 10 | `400` |
+| `maxRequestBytes` | 100 MB | `413` |
+| `maxFilesPerBatch` | 100 | File rejected |
+| `capCountsRejected` | `false` | Whether rejected files count toward the batch cap (not confirmed by DROP) |
+| `validationSeconds` | 0 | Uploads during the window after an accepted request get `409` |
+
+The status codes for the limits and the early-submit `409` are this
+emulator's assumptions: the spec doesn't say what DROP returns.
+
+### Clock, deadlines, removed identifiers and notifications
+
+- **Clock:** `POST /emulator/config {"clock": "2027-01-05T17:00:00Z"}` fixes the
+  account's time (`null` returns to the real clock); an `X-Emulator-Now` header
+  overrides it for one request. The clock dates each released batch, names its
+  files by the Pacific date and runs the validation window.
+- **Deadline oracle:** `GET /emulator/state` shows each batch's `slaDays` and
+  `deadline`: 45 days for a batch downloaded before January 1, 2027 (Pacific),
+  30 days from then on (AB 883). Compare a client's deadline against it.
+- **Removed identifiers:** `GET /data/download?removed=N` adds
+  `<date>_<broker>_RemovedIdentifiers.csv` (`Id,Hash,ListType`) listing the
+  first N Ids of each list from the previous batch, as if those requests were
+  cancelled. It needs no answer and is header-only on batch 1.
+- **Batch completed:** with `{"webhookUrl": "https://..."}`, the emulator POSTs
+  `{"eventType": "drp.batch.completed", "dataBrokerId", "batchId", "completedAt"}`
+  when the last Id of a batch is answered. The result lands in the history.
+  The field names are this emulator's reading of spec 1.3.0.
+
 ### Edge-case test keys
 
 Beyond the two happy-path keys, `X-API-KEY` also selects opt-in edge-case

@@ -1,6 +1,7 @@
 /** Render the persisted upload data (records + audit log) as a standalone HTML page. */
 
 import { ensureSchema, getSql } from "./db";
+import { htmlPage } from "./theme";
 
 /** Escape per Python's html.escape(quote=True): & < > " '. */
 function escapeHtml(s: string): string {
@@ -40,19 +41,13 @@ interface UploadRow {
   message: string;
 }
 
-function page(title: string, body: string): string {
-  return (
-    "<!doctype html><html><head><meta charset='utf-8'>" +
-    `<title>${escapeHtml(title)}</title><style>` +
-    "body{font-family:system-ui,sans-serif;margin:2rem}" +
-    "h1{margin-bottom:.25rem}h2{margin-top:2rem}" +
-    "table{border-collapse:collapse;margin-top:.5rem}" +
-    "th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}" +
-    "th{background:#f4f4f4}tr:nth-child(even){background:#fafafa}" +
-    ".muted{color:#777}.no{color:#b00}.yes{color:#070}" +
-    "</style></head><body>" +
-    `<h1>${escapeHtml(title)}</h1>${body}</body></html>`
-  );
+function page(title: string, body: string, intro = ""): string {
+  const header = `<div class='header'><h1>${escapeHtml(title)}</h1>${intro}</div>`;
+  return htmlPage(escapeHtml(title), header + body, { wide: true });
+}
+
+function section(heading: string, content: string): string {
+  return `<section class='card'><h2>${escapeHtml(heading)}</h2>${content}</section>`;
 }
 
 function table(headers: string[], rows: string[][]): string {
@@ -72,12 +67,13 @@ function td(value: string): string {
 }
 
 function boolCell(v: boolean): string {
-  return v ? "<td class='yes'>yes</td>" : "<td class='no'>no</td>";
+  return v ? "<td><span class='tag ok'>yes</span></td>" : "<td><span class='tag bad'>no</span></td>";
 }
 
 function statusCell(status: number): string {
   const label = STATUS_LABEL[status] ?? "?";
-  return `<td>${status} <span class='muted'>(${escapeHtml(label)})</span></td>`;
+  const tone = status === 3 || status === 4 ? "ok" : status === 5 ? "warn" : "";
+  return `<td><span class='tag ${tone}'>${status} · ${escapeHtml(label)}</span></td>`;
 }
 
 function linkCell(text: string, href: string): string {
@@ -92,8 +88,8 @@ export async function renderRecords(): Promise<{ html: string; status: number }>
       status: 200,
       html: page(
         "Records",
-        "<p class='muted'>No database configured. Set <code>DATABASE_URL</code> " +
-          "(Neon) to persist and view uploaded records.</p>",
+        "<section class='card'><p class='muted'>No database configured. Set <code>DATABASE_URL</code> " +
+          "(Neon) to persist and view uploaded records.</p></section>",
       ),
     };
   }
@@ -140,13 +136,10 @@ export async function renderRecords(): Promise<{ html: string; status: number }>
     status: 200,
     html: page(
       "Records",
-      "<p class='muted'>Current consumer state (upserted) and the upload audit log. " +
-        "Click an upload <code>#</code> for its detail. " +
-        "<a href='/erase_records'>Erase all records</a>.</p>" +
-        "<h2>Records — current state</h2>" +
-        recordsTable +
-        "<h2>Uploads — audit log</h2>" +
-        uploadsTable,
+      section("Current state per consumer", recordsTable) + section("Upload audit log", uploadsTable),
+      "<p>Current consumer state (upserted) and every upload attempt. " +
+        "Click an upload <code>#</code> for its rows. " +
+        "<a href='/erase_records'>Erase all records</a></p>",
     ),
   };
 }
@@ -166,8 +159,8 @@ export async function renderUpload(
       status: 200,
       html: page(
         `Upload #${id}`,
-        "<p class='muted'>No database configured. Set <code>DATABASE_URL</code> " +
-          "(Neon) to persist and view uploaded records.</p>",
+        "<section class='card'><p class='muted'>No database configured. Set <code>DATABASE_URL</code> " +
+          "(Neon) to persist and view uploaded records.</p></section>",
       ),
     };
   }
@@ -221,11 +214,8 @@ export async function renderUpload(
     status: 200,
     html: page(
       `Upload #${id}`,
-      "<p><a href='/records'>&larr; Back to records</a></p>" +
-        "<h2>Upload</h2>" +
-        summary +
-        "<h2>Submitted rows</h2>" +
-        rowsTable,
+      section("Upload", summary) + section("Submitted rows", rowsTable),
+      "<p><a href='/records'>&larr; Back to records</a></p>",
     ),
   };
 }

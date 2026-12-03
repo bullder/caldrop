@@ -32,12 +32,18 @@ describe("sandbox download", () => {
 });
 
 describe("sandbox upload / amend", () => {
+  beforeEach(async () => {
+    await sandboxDownload(
+      new Request("http://test/sandbox/data/download", { headers: authHeaders() }),
+    );
+  });
+
   it("upload accepts a valid file (mode new)", async () => {
     const r = await sandboxUpload(
       new Request("http://test/sandbox/data/upload", {
         method: "POST",
         headers: authHeaders(),
-        body: csvUpload("f.csv", "Id,Status\n1,2\n"),
+        body: csvUpload("20260312_4821_Email.csv", "Id,Status\n1,2\n"),
       }),
     );
     const body = await r.json();
@@ -46,11 +52,18 @@ describe("sandbox upload / amend", () => {
   });
 
   it("amend reports mode amend", async () => {
+    await sandboxUpload(
+      new Request("http://test/sandbox/data/upload", {
+        method: "POST",
+        headers: authHeaders(),
+        body: csvUpload("20260312_4821_Email.csv", "Id,Status\n1,5\n"),
+      }),
+    );
     const r = await sandboxAmend(
       new Request("http://test/sandbox/data/amend", {
         method: "POST",
         headers: authHeaders(),
-        body: csvUpload("f.csv", "Id,Status\n1,4\n"),
+        body: csvUpload("20260312_4821_Email_amend01.csv", "Id,Status\n1,3\n"),
       }),
     );
     expect((await r.json()).mode).toBe("amend");

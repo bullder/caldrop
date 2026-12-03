@@ -66,6 +66,30 @@ const HAND_CRAFTED: Persona[] = [
     "702-555-0164", "CAFE1234-5678-9ABC", "3VWDX7AJ5DM000000", "ctv_it_rossi3"),
 ];
 
+// Spec 1.3.0 personas: identifiers whose hash changed between the 1.2 and
+// 1.3 standardization rules (phone extension, ZIP+4 / leading zeros, the
+// transliteration table, non-hex MAID characters). A client still hashing
+// with 1.2 rules reports these as "Not found".
+export const SPEC_13_PERSONAS: Persona[] = [
+  persona("Фёдор", "Иванов", "1980-02-29", "00712345", "fyodor.ivanov@example.com",
+    "+1(212)555-0186 ext. 123", "IDFA:a3f1c2d4-5678-90ab-cdef-1234567890ab",
+    "1HGCM82633A004352", "SmartTV_9F8E7D6C"),
+  persona("Σοφία", "Παπαδοπούλου", "1991-08-15", "00501+1234", "sofia.papadopoulou@example.com",
+    "555-123-4567#12", "GAID:0f9e8d7c-6b5a-4321-0fed-cba987654321", "JH4KA8260MC000001", "ctv_gr_sofia"),
+  persona("Љубица", "Đorđević", "1977-12-01", "00300-9999", "ljubica.djordjevic@example.com",
+    "(310) 555-0123 x45", "a1b2c3d4-zz99-e5f6-0000-111122223333", "WBA3A5C50CF000001", "ctv:rs:lj:01"),
+  persona("Aŋna", "Strauß", "1986-05-05", "00000", "anna.strauss@example.com",
+    "+49 30 1234 5678 ext. 9", "deadbeef-cafe-babe-0000-123456789abc", "WAUZZZ8K9CA000001", "ctv-de-anna"),
+  persona("Євген", "Œuvray", "1999-09-19", "02134-1234", "evgen.oeuvray@example.com",
+    "212.555.0199 extension 7", "AB:CD:EF:12:34:56", "5YJSA1E26HF000338", "ctv_ua_evgen"),
+  persona("Ætheling", "Þórsson", "2002-03-03", "M1B 1A1", "aetheling.thorsson@example.com",
+    "+1 (604) 555-0177", "11aa22bb-33cc-44dd-55ee-66ff77gg88hh", "2C3CDXBG7DH000001", "ctv_is_thor"),
+];
+
+// Filler rows replaced by SPEC_13_PERSONAS (never a notebook row, i.e. never
+// a multiple of MATCH_EVERY), so every seed of at least 7 rows carries them.
+const SPEC_13_ROWS = [1, 2, 3, 4, 5, 6];
+
 // ---------------------------------------------------------------------------
 // Bulk generator — deterministic LCG so the CSV is reproducible.
 // ---------------------------------------------------------------------------
@@ -174,6 +198,8 @@ const MATCH_EVERY = 10;
 
 // Base timestamp for seeded UUIDs: 2025-01-01T00:00:00.000Z
 const ID_BASE_MS = 1735689600000;
+// Base timestamp for spec 1.3 persona UUIDs: 2026-11-19T00:00:00.000Z
+const SPEC_13_ID_BASE_MS = 1795046400000;
 
 interface SeededPersona {
   persona: Persona;
@@ -210,9 +236,21 @@ function buildCollection(count: number = TARGET_COUNT): PersonaCollection {
 
   const seeded: SeededPersona[] = [];
   let matched = 0;
+  const specUuid = makeLcg(2026_11_19);
   for (let row = 0; row < count; row++) {
     if (row % MATCH_EVERY === 0 && matched < notebook.length) {
       seeded.push(notebook[matched++]);
+      continue;
+    }
+    const specIndex = SPEC_13_ROWS.indexOf(row);
+    if (specIndex >= 0) {
+      const id = uuidv7Seeded(
+        SPEC_13_ID_BASE_MS + specIndex,
+        Math.floor(specUuid() * 0x1000),
+        Math.floor(specUuid() * 0x40000000),
+        (specUuid() * 0x100000000) >>> 0,
+      );
+      seeded.push({ persona: SPEC_13_PERSONAS[specIndex], id });
       continue;
     }
     // Skip shared/junk-pool emails that also appear in the notebook's rows.
@@ -237,8 +275,12 @@ export function buildPeople(count: number = TARGET_COUNT): PersonaCollection {
 // Status codes the upload endpoints accept (spec StatusCode enum).
 export const VALID_STATUS = new Set([2, 3, 4, 5]);
 
-export function fileName(listType: ListType): string {
-  return `${config.fileDate}_${config.dataBrokerId}_${fileLabel(listType)}.csv`;
+export function fileName(listType: ListType, fileDate: string = config.fileDate): string {
+  return `${fileDate}_${config.dataBrokerId}_${fileLabel(listType)}.csv`;
+}
+
+export function removedFileName(fileDate: string = config.fileDate): string {
+  return `${fileDate}_${config.dataBrokerId}_RemovedIdentifiers.csv`;
 }
 
 /** Directory holding the prerendered per-list hashed CSVs. */

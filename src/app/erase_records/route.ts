@@ -1,4 +1,5 @@
 import { eraseRecords } from "@/lib/persist";
+import { htmlPage } from "@/lib/theme";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,14 +12,14 @@ export async function GET(): Promise<Response> {
   try {
     const erased = await eraseRecords();
     const body = erased
-      ? "<p class='yes'>Erased all records.</p>"
+      ? "<p><span class='tag ok'>Erased all records.</span></p>"
       : "<p class='muted'>No database configured — nothing to erase.</p>";
     return new Response(
-      "<!doctype html><html><head><meta charset='utf-8'><title>Erase records</title>" +
-        "<style>body{font-family:system-ui,sans-serif;margin:2rem}" +
-        ".muted{color:#777}.yes{color:#070}</style></head><body>" +
-        `<h1>Erase records</h1>${body}<p><a href='/records'>Back to records</a></p>` +
-        "</body></html>",
+      htmlPage(
+        "Erase records",
+        "<div class='header'><h1>Erase records</h1></div>" +
+          `<section class='card'>${body}<p><a href='/records'>Back to records</a></p></section>`,
+      ),
       { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
     );
   } catch (e) {

@@ -5,15 +5,35 @@
  */
 
 import { existsSync } from "node:fs";
-import { type DownloadOpts, streamZip } from "./archive";
+import { type DownloadOpts, hashesAt, streamZip } from "./archive";
 import { requireApiKey } from "./auth";
+import {
+  applyFile,
+  batchComplete,
+  checkFile,
+  decideDownload,
+  idOffset,
+  noteSubmittedName,
+  removedFromPrevious,
+} from "./batch";
+import { fileDateFor, nowFor, parseInstant } from "./clock";
 import { config } from "./config";
+import { armFaults, parseFaults, takeFault } from "./faults";
 import { LIST_TYPES, ListType, parseLists } from "./lists";
 import { logRequest, startTimer } from "./logger";
-import { persistUpload } from "./persist";
-import { listFilePath } from "./seed";
+import { type FileOutcome, persistUpload } from "./persist";
+import { listFilePath, seededCount } from "./seed";
+import { type AccountState, accountKey, record, withAccount } from "./state";
 import { edgeCaseFor, shouldRejectAsDuplicate } from "./testBehaviors";
-import { processUpload, type UploadResponse } from "./upload";
+import { batchCompletedEvent, deliver } from "./webhook";
+import { type FileResult, processUpload, type UploadResponse } from "./upload";
+
+const NO_DATA_MESSAGE = "No new data available for this download.";
+const INCOMPLETE_MESSAGE = "Previous download's response CSV(s) not fully uploaded yet.";
+const VALIDATING_MESSAGE =
+  "The previous request is still being validated. Wait for it to finish before submitting another.";
+const PARTIAL_ACCEPT_MESSAGE = "Rejected by record-level validation (emulator fault).";
+const RETRY_AFTER_SECONDS = "1";
 
 /** Edge-case download responses selected by X-API-KEY (see testBehaviors.ts). */
 function edgeCaseDownloadResponse(
@@ -21,17 +41,11 @@ function edgeCaseDownloadResponse(
 ): Response | null {
   switch (behavior) {
     case "no_data":
-      return Response.json({ message: "No new data available for this download." });
+      return Response.json({ message: NO_DATA_MESSAGE });
     case "batch_incomplete":
-      return Response.json(
-        { message: "Previous download's response CSV(s) not fully uploaded yet." },
-        { status: 409 },
-      );
+      return Response.json({ message: INCOMPLETE_MESSAGE }, { status: 409 });
     case "building":
-      return Response.json(
-        { message: "Archive is still building." },
-        { status: 202, headers: { "Retry-After": "1" } },
-      );
+      return retryLater(202, "Archive is still building.");
     case "malformed":
       // Not a valid {"message": "..."} shape -- the client can't parse this
       // as a healthy no-op, so it must treat it as fatal.
@@ -39,6 +53,44 @@ function edgeCaseDownloadResponse(
     default:
       return null;
   }
+}
+
+function retryLater(status: 202 | 429, message: string): Response {
+  return Response.json({ message }, { status, headers: { "Retry-After": RETRY_AFTER_SECONDS } });
+}
+
+/** 400 for an X-Emulator-Fault header that doesn't parse, else null. */
+function badFaultHeader(req: Request): Response | null {
+  const raw = req.headers.get("x-emulator-fault");
+  if (!raw) return null;
+  try {
+    parseFaults(raw);
+    return null;
+  } catch (e) {
+    return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
+}
+
+/** 400 for an X-Emulator-Now header that isn't a time, else null. */
+function badNowHeader(req: Request): Response | null {
+  const raw = req.headers.get("x-emulator-now");
+  if (!raw) return null;
+  try {
+    parseInstant(raw);
+    return null;
+  } catch (e) {
+    return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
+}
+
+/** File date for a release: the emulator clock's when one is set. */
+function fileDateOf(req: Request, state: AccountState, now: Date): string {
+  return req.headers.get("x-emulator-now") || state.clock ? fileDateFor(now) : config.fileDate;
+}
+
+function armHeaderFaults(req: Request, state: AccountState): void {
+  const raw = req.headers.get("x-emulator-fault");
+  if (raw) armFaults(state, parseFaults(raw));
 }
 
 /** Parse a non-negative integer query param; undefined when absent. */
@@ -51,7 +103,7 @@ function parseCount(raw: string | null, name: string): number | undefined {
   return n;
 }
 
-export function handleDownload(req: Request): Response {
+export async function handleDownload(req: Request): Promise<Response> {
   const start = startTimer();
 
   const unauthorized = requireApiKey(req);
@@ -84,6 +136,7 @@ export function handleDownload(req: Request): Response {
 
   // Optional ?limit= caps matching rows per list; ?missing= sets synthetic rows.
   let opts: DownloadOpts;
+  let removed: number | undefined;
   try {
     opts = {
       limit: parseCount(params.get("limit"), "limit"),
@@ -91,9 +144,16 @@ export function handleDownload(req: Request): Response {
       // non-matching rows. ?missing=N adds them.
       missing: parseCount(params.get("missing"), "missing") ?? 0,
     };
+    removed = parseCount(params.get("removed"), "removed");
   } catch (e) {
     logRequest(req, 400, start);
     return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
+
+  const badHeader = badFaultHeader(req) ?? badNowHeader(req);
+  if (badHeader) {
+    logRequest(req, 400, start, "bad-header");
+    return badHeader;
   }
 
   // The download streams the prerendered per-list CSVs, so gate on those (the
@@ -106,6 +166,42 @@ export function handleDownload(req: Request): Response {
     );
   }
 
+  const seeded = seededCount();
+  const matching = opts.limit === undefined ? seeded : Math.min(opts.limit, seeded);
+  const decision = await withAccount(accountKey(req), (state) => {
+    armHeaderFaults(req, state);
+    if (takeFault(state, "download:429")) return { kind: "rate_limited" as const };
+    if (takeFault(state, "download:building")) return { kind: "building" as const };
+    if (!state.settings.lifecycle) return null;
+    const now = nowFor(req, state.clock);
+    const fileDate = fileDateOf(req, state, now);
+    const result = decideDownload(state, lists, { matching, missing: opts.missing ?? 0, seeded }, now, fileDate);
+    return result.kind === "release"
+      ? { ...result, fileDate, removed: removedFromPrevious(result.batch, Math.min(removed ?? 0, matching)) }
+      : result;
+  });
+  if (decision?.kind === "rate_limited") {
+    logRequest(req, 429, start, "fault=download:429");
+    return retryLater(429, "Too many requests.");
+  }
+  if (decision?.kind === "building") {
+    logRequest(req, 202, start, "fault=download:building");
+    return retryLater(202, "Archive is still building.");
+  }
+  if (decision?.kind === "incomplete") {
+    logRequest(req, 409, start, "batch-incomplete");
+    return Response.json({ message: INCOMPLETE_MESSAGE }, { status: 409 });
+  }
+  if (decision?.kind === "no_data") {
+    logRequest(req, 200, start, "no-data");
+    return Response.json({ message: NO_DATA_MESSAGE });
+  }
+  if (decision?.kind === "release") {
+    opts.idOffset = idOffset(decision.batch.seq);
+    opts.fileDate = decision.fileDate;
+    if (removed !== undefined) opts.removed = await removedRows(decision.removed);
+  }
+
   // Hash and stream the archive on the fly — no prebuilt file.
   logRequest(req, 200, start, `lists=${lists.length}`);
   return new Response(streamZip(lists, opts), {
@@ -115,6 +211,32 @@ export function handleDownload(req: Request): Response {
     },
   });
 }
+
+async function removedRows(
+  wanted: ReturnType<typeof removedFromPrevious>,
+): Promise<NonNullable<DownloadOpts["removed"]>> {
+  const out: NonNullable<DownloadOpts["removed"]> = [];
+  for (const list of new Set(wanted.map((w) => w.list))) {
+    const mine = wanted.filter((w) => w.list === list);
+    const hashes = await hashesAt(list, mine.map((w) => w.row));
+    for (const w of mine) out.push({ id: w.id, hash: hashes.get(w.row) ?? "", list });
+  }
+  return out;
+}
+
+type UploadResult =
+  | { kind: "too_many"; detail: string }
+  | { kind: "too_large"; detail: string }
+  | { kind: "validating" }
+  | { kind: "rate_limited" }
+  | { kind: "lost" }
+  | {
+      kind: "processed";
+      outcomes: FileOutcome[];
+      loseResponse: boolean;
+      /** Batch this request completed, with where to notify, if anywhere. */
+      completed: { seq: number; at: Date; webhookUrl: string } | null;
+    };
 
 export async function handleUpload(
   req: Request,
@@ -137,45 +259,114 @@ export async function handleUpload(
 
   if (edge === "reject_always") {
     const message = "Rejected: this key always rejects (edge-reject-key).";
-    const response: UploadResponse = {
-      mode,
-      acceptedCount: 0,
-      rejectedCount: 1,
-      accepted: [],
-      rejected: [{ fileName: name, message }],
-    };
     logRequest(req, 200, start, `mode=${mode} edge=reject_always rejected=1`);
-    return Response.json(response);
+    return Response.json(rejectedOnly(mode, name, message));
   }
 
   if (edge === "duplicate_once" && shouldRejectAsDuplicate(apiKey, name)) {
     const message = "You already uploaded a file with the same filename for this run.";
-    const response: UploadResponse = {
-      mode,
-      acceptedCount: 0,
-      rejectedCount: 1,
-      accepted: [],
-      rejected: [{ fileName: name, message }],
-    };
     logRequest(req, 200, start, `mode=${mode} edge=duplicate_once rejected=1`);
-    return Response.json(response);
+    return Response.json(rejectedOnly(mode, name, message));
   }
 
-  const { response, outcomes } = await processUpload(files, mode);
+  const badHeader = badFaultHeader(req) ?? badNowHeader(req);
+  if (badHeader) {
+    logRequest(req, 400, start, "bad-header");
+    return badHeader;
+  }
+
+  const parsed = await processUpload(files, mode);
+  const totalBytes = files.reduce((n, f) => n + f.size, 0);
+  const kind = mode === "new" ? "upload" : "amend";
+  const account = accountKey(req);
+
+  const result = await withAccount(account, (state): UploadResult => {
+    armHeaderFaults(req, state);
+    const now = nowFor(req, state.clock);
+    const { settings } = state;
+    if (files.length > settings.maxFilesPerRequest) {
+      return {
+        kind: "too_many",
+        detail: `A request can carry at most ${settings.maxFilesPerRequest} files; got ${files.length}.`,
+      };
+    }
+    if (totalBytes > settings.maxRequestBytes) {
+      return {
+        kind: "too_large",
+        detail: `A request can carry at most ${settings.maxRequestBytes} bytes; got ${totalBytes}.`,
+      };
+    }
+    const validating = state.validatingUntil !== null && new Date(state.validatingUntil) > now;
+    if (takeFault(state, "upload:early-submit") || validating) {
+      record(state, kind, "409: previous request still validating");
+      return { kind: "validating" };
+    }
+    if (takeFault(state, "upload:429")) return { kind: "rate_limited" };
+    if (takeFault(state, "upload:drop-before-record")) return { kind: "lost" };
+
+    const wasComplete = state.batch ? batchComplete(state.batch) : true;
+    // Edge-case keys script their own replies, so they skip the lifecycle.
+    const outcomes =
+      !settings.lifecycle || edge
+        ? parsed.outcomes
+        : applyLifecycle(state, mode, parsed.outcomes, takeFault(state, "upload:partial-accept"));
+    if (settings.validationSeconds > 0 && outcomes.some((o) => o.accepted)) {
+      state.validatingUntil = new Date(now.getTime() + settings.validationSeconds * 1000).toISOString();
+    }
+    const nowComplete = state.batch ? batchComplete(state.batch) : true;
+    const completed =
+      state.batch && !wasComplete && nowComplete && state.webhookUrl
+        ? { seq: state.batch.seq, at: now, webhookUrl: state.webhookUrl }
+        : null;
+    return {
+      kind: "processed",
+      outcomes,
+      loseResponse: takeFault(state, "upload:lose-response"),
+      completed,
+    };
+  });
+
+  if (result.kind === "processed" && result.completed) {
+    const { seq, at, webhookUrl } = result.completed;
+    const outcome = await deliver(webhookUrl, batchCompletedEvent(seq, at));
+    await withAccount(account, (state) => record(state, "webhook", outcome));
+  }
+
+  if (result.kind === "too_many" || result.kind === "too_large") {
+    const status = result.kind === "too_large" ? 413 : 400;
+    logRequest(req, status, start, result.kind);
+    return Response.json({ detail: result.detail }, { status });
+  }
+  if (result.kind === "validating") {
+    logRequest(req, 409, start, "validating");
+    return Response.json({ message: VALIDATING_MESSAGE }, { status: 409 });
+  }
+  if (result.kind === "rate_limited") {
+    logRequest(req, 429, start, "fault=upload:429");
+    return retryLater(429, "Too many requests.");
+  }
+  if (result.kind === "lost") {
+    logRequest(req, 504, start, "fault=upload:drop-before-record");
+    return Response.json({ message: "Gateway timeout." }, { status: 504 });
+  }
+
+  const { outcomes } = result;
+  const response = toResponse(mode, outcomes);
 
   // Record to Postgres when DATABASE_URL is set (no-op otherwise). Persistence
   // failure must not break the emulator's response — log and carry on.
   const sandbox = new URL(req.url).pathname.startsWith("/sandbox");
   let persisted = false;
   try {
-    persisted = await persistUpload(
-      { mode, brokerId: config.dataBrokerId, sandbox },
-      outcomes,
-    );
+    persisted = await persistUpload({ mode, brokerId: config.dataBrokerId, sandbox }, outcomes);
   } catch (e) {
     console.error("[caldrop] persist failed:", (e as Error).message);
   }
 
+  if (result.loseResponse) {
+    logRequest(req, 504, start, `mode=${mode} accepted=${response.acceptedCount} fault=upload:lose-response`);
+    return Response.json({ message: "Gateway timeout." }, { status: 504 });
+  }
   logRequest(
     req,
     200,
@@ -184,4 +375,45 @@ export async function handleUpload(
       (persisted ? " persisted" : ""),
   );
   return Response.json(response);
+}
+
+/** Apply the batch rules to each well-formed file, in request order. */
+function applyLifecycle(
+  state: AccountState,
+  mode: "new" | "amend",
+  parsed: FileOutcome[],
+  rejectLast: boolean,
+): FileOutcome[] {
+  const kind = mode === "new" ? "upload" : "amend";
+  const lastAccepted = rejectLast ? parsed.map((o) => o.accepted).lastIndexOf(true) : -1;
+  return parsed.map((outcome, index): FileOutcome => {
+    if (!outcome.accepted) {
+      noteSubmittedName(state, outcome.fileName);
+      return outcome;
+    }
+    const check = checkFile(state, mode, outcome.fileName, outcome.rows);
+    noteSubmittedName(state, outcome.fileName);
+    const error = check.error ?? (index === lastAccepted ? PARTIAL_ACCEPT_MESSAGE : null);
+    if (error || !check.list) {
+      record(state, kind, `rejected ${outcome.fileName}: ${error}`);
+      return { ...outcome, accepted: false, message: error ?? "Rejected.", rows: [] };
+    }
+    applyFile(state, mode, outcome.fileName, check.list, outcome.rows);
+    record(state, kind, `accepted ${outcome.fileName} (${outcome.rows.length} rows)`);
+    return outcome;
+  });
+}
+
+function rejectedOnly(mode: "new" | "amend", fileName: string, message: string): UploadResponse {
+  return { mode, acceptedCount: 0, rejectedCount: 1, accepted: [], rejected: [{ fileName, message }] };
+}
+
+function toResponse(mode: "new" | "amend", outcomes: FileOutcome[]): UploadResponse {
+  const pick = (accepted: boolean): FileResult[] =>
+    outcomes
+      .filter((o) => o.accepted === accepted)
+      .map((o) => ({ fileName: o.fileName, message: o.message }));
+  const accepted = pick(true);
+  const rejected = pick(false);
+  return { mode, acceptedCount: accepted.length, rejectedCount: rejected.length, accepted, rejected };
 }

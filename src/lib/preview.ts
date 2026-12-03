@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { config } from "./config";
 import { parseLine } from "./csv";
+import { htmlPage } from "./theme";
 import { LIST_TYPES } from "./lists";
 import {
   csvFieldnames,
@@ -69,7 +70,7 @@ async function readLimited(): Promise<{ rows: PreviewRow[]; truncated: boolean }
 function renderTable(rows: string[][], truncated: boolean): string {
   let body: string;
   if (rows.length === 0) {
-    body = "<p>No data.</p>";
+    body = "<p class='muted'>No data. Run <code>npm run seed</code>.</p>";
   } else {
     const [header, ...data] = rows;
     const head = header.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
@@ -80,22 +81,16 @@ function renderTable(rows: string[][], truncated: boolean): string {
       )
       .join("");
     const note = truncated
-      ? `<p>Showing the first ${data.length} rows.</p>`
-      : `<p>${data.length} records</p>`;
+      ? `<p class='muted'>Showing the first ${data.length} rows.</p>`
+      : `<p class='muted'>${data.length} records</p>`;
     body =
       `<table><thead><tr>${head}</tr></thead>` +
       `<tbody>${cells}</tbody></table>${note}`;
   }
-  return (
-    "<!doctype html><html><head><meta charset='utf-8'>" +
-    "<title>personal.csv</title><style>" +
-    "body{font-family:system-ui,sans-serif;margin:2rem}" +
-    "table{border-collapse:collapse}" +
-    "th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}" +
-    "th{background:#f4f4f4}tr:nth-child(even){background:#fafafa}" +
-    "</style></head><body><h1>personal.csv</h1>" +
-    `${body}</body></html>`
-  );
+  const header =
+    "<div class='header'><h1>Personas</h1><p>The seeded <code>personal.csv</code> " +
+    "and each list's spec 1.3.0 hash. Rows 2-7 are the personas whose hash changed in 1.3.</p></div>";
+  return htmlPage("Personas", `${header}<section class='card mono'>${body}</section>`, { wide: true });
 }
 
 /**

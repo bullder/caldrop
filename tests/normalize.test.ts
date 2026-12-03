@@ -77,8 +77,8 @@ describe("normalizeZip", () => {
     expect(normalize.normalizeZip(raw)).toBe(expected);
   });
 
-  it("all zero collapses to empty", () => {
-    expect(normalize.normalizeZip("00000")).toBe("");
+  it("all zero collapses to a single zero", () => {
+    expect(normalize.normalizeZip("00000")).toBe("0");
   });
 });
 

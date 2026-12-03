@@ -101,7 +101,10 @@ describe("edge-case upload keys", () => {
   });
 
   it("default keys are unaffected -> normal accept", async () => {
-    const r = await upload(uploadReq("dev-key-123", csvUpload("f.csv", "Id,Status\n1,2\n")));
+    await download(downloadReq("dev-key-123"));
+    const r = await upload(
+      uploadReq("dev-key-123", csvUpload("20260312_4821_Email.csv", "Id,Status\n1,2\n")),
+    );
     const body = await r.json();
     expect(body.acceptedCount).toBe(1);
   });

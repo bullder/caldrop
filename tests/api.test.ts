@@ -84,9 +84,9 @@ describe("download", () => {
     expect((await r.json()).detail).toContain("Unknown list type");
   });
 
-  it("same file every call", async () => {
-    const a = Buffer.from(await (await download(downloadReq())).arrayBuffer());
-    const b = Buffer.from(await (await download(downloadReq())).arrayBuffer());
+  it("same first batch for every account", async () => {
+    const a = Buffer.from(await (await download(downloadReq(authHeaders("account-a")))).arrayBuffer());
+    const b = Buffer.from(await (await download(downloadReq(authHeaders("account-b")))).arrayBuffer());
     expect(a.equals(b)).toBe(true);
   });
 
@@ -101,6 +101,10 @@ describe("download", () => {
 });
 
 describe("upload", () => {
+  beforeEach(async () => {
+    await download(downloadReq());
+  });
+
   it("valid file accepted", async () => {
     const r = await upload(uploadReq(csvUpload("20260312_4821_Email.csv", "Id,Status\n1,2\n2,5\n")));
     const body = await r.json();
@@ -160,30 +164,30 @@ describe("upload", () => {
   });
 
   it("blank data rows skipped", async () => {
-    const r = await upload(uploadReq(csvUpload("f.csv", "Id,Status\n1,2\n\n\n2,3\n")));
+    const r = await upload(uploadReq(csvUpload("20260312_4821_Email.csv", "Id,Status\n1,2\n\n\n2,3\n")));
     expect((await r.json()).acceptedCount).toBe(1);
   });
 
   it("utf8 BOM header accepted", async () => {
-    const r = await upload(uploadReq(csvUpload("f.csv", "﻿Id,Status\n1,2\n")));
+    const r = await upload(uploadReq(csvUpload("20260312_4821_Email.csv", "﻿Id,Status\n1,2\n")));
     expect((await r.json()).acceptedCount).toBe(1);
   });
 
   it("duplicate filename in one request", async () => {
     const fd = new FormData();
-    fd.append("files", new File(["Id,Status\n1,2\n"], "dup.csv", { type: "text/csv" }));
-    fd.append("files", new File(["Id,Status\n2,3\n"], "dup.csv", { type: "text/csv" }));
+    fd.append("files", new File(["Id,Status\n1,2\n"], "20260312_4821_Email.csv", { type: "text/csv" }));
+    fd.append("files", new File(["Id,Status\n2,3\n"], "20260312_4821_Email.csv", { type: "text/csv" }));
     const r = await upload(uploadReq(fd));
     const body = await r.json();
     expect(body.acceptedCount).toBe(1);
     expect(body.rejectedCount).toBe(1);
-    expect(body.rejected[0].message).toContain("same filename");
+    expect(body.rejected[0].message).toContain("already uploaded for the current download");
   });
 
   it("multiple distinct files accepted", async () => {
     const fd = new FormData();
-    fd.append("files", new File(["Id,Status\n1,2\n"], "a.csv", { type: "text/csv" }));
-    fd.append("files", new File(["Id,Status\n2,3\n"], "b.csv", { type: "text/csv" }));
+    fd.append("files", new File(["Id,Status\n1,2\n"], "20260312_4821_Email.csv", { type: "text/csv" }));
+    fd.append("files", new File(["Id,Status\n2,3\n"], "20260312_4821_Phone.csv", { type: "text/csv" }));
     const r = await upload(uploadReq(fd));
     expect((await r.json()).acceptedCount).toBe(2);
   });
@@ -191,7 +195,9 @@ describe("upload", () => {
 
 describe("amend", () => {
   it("mode amend and message", async () => {
-    const r = await amend(uploadReq(csvUpload("20260312_4821_Email.csv", "Id,Status\n1,4\n")));
+    await download(downloadReq());
+    await upload(uploadReq(csvUpload("20260312_4821_Email.csv", "Id,Status\n1,5\n")));
+    const r = await amend(uploadReq(csvUpload("20260312_4821_Email_amend01.csv", "Id,Status\n1,3\n")));
     const body = await r.json();
     expect(body.mode).toBe("amend");
     expect(body.accepted[0].message).toBe("Accepted. AMEND file queued for processing.");

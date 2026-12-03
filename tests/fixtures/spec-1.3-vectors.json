@@ -1,0 +1,283 @@
+{
+  "_source": "CalPrivacy DROP technical documentation 1.3.0 (Nov 19, 2026), mirrored from fidesplus tests/fidesplus/service/drop/test_hashing.py",
+  "fields": [
+    {
+      "field": "name",
+      "raw": "Juan Pablo",
+      "standardized": "juanpablo",
+      "hash": "91hIbrbzNeqHs3o81O5yNrXUj7wDd2shvZ6THKi9qz8="
+    },
+    {
+      "field": "name",
+      "raw": "Martinez",
+      "standardized": "martinez",
+      "hash": "2wRPGbwBNxhShjRczx8GfS2c4cjvs4NJskeWloUNtp8="
+    },
+    {
+      "field": "name",
+      "raw": "María José",
+      "standardized": "mariajose",
+      "hash": "3VsywV/Fa+hXC9SFqmuszWhThL0Dyf6UelEDdsxJeKY="
+    },
+    {
+      "field": "name",
+      "raw": "O'Connor",
+      "standardized": "oconnor",
+      "hash": "eg+/30DL65dCm9uI9RLOzSfw1Et+V5hqtXhCO7YZNqw="
+    },
+    {
+      "field": "name",
+      "raw": "דוד",
+      "standardized": "דוד",
+      "hash": "m4LFnWfqjtywvdjHlgqUPu5+lb3ol9jttbjwG591/JE="
+    },
+    {
+      "field": "name",
+      "raw": "张",
+      "standardized": "张",
+      "hash": "9WoEn8wj8ev84f3WTLJPQFW8UZrPLpEK451DCDoc7PY="
+    },
+    {
+      "field": "zip",
+      "raw": "91790-3771",
+      "standardized": "91790",
+      "hash": "2FPZucR4x7U8KlM+SFAX4LPGhwNz/PIZUCSUdDh0o/s="
+    },
+    {
+      "field": "zip",
+      "raw": "M1B 1A1",
+      "standardized": "m1b1a",
+      "hash": "n8L9q8mVeT6Xt9/EeUNiTukGDrkbPJ3DvOEx14uElxk="
+    },
+    {
+      "field": "zip",
+      "raw": "00712345",
+      "standardized": "71234",
+      "hash": "aeNUYKh7Xw5sqpxSbSP9eOHsj6iXewbUyavv89DIuhQ="
+    },
+    {
+      "field": "zip",
+      "raw": "00300-9999",
+      "standardized": "300",
+      "hash": "mDvWFLta/s5as7YCP3EUfNe2vCMU+dJ690IlQcZVg4k="
+    },
+    {
+      "field": "email",
+      "raw": "Anna.Smith@Domain.com",
+      "standardized": "anna.smith@domain.com",
+      "hash": "KA18MT/ph6IHYjzT9zwETySDQyvSh87YuoSBpOQtkhE="
+    },
+    {
+      "field": "email",
+      "raw": "danielle.johnson12@example.com",
+      "standardized": "danielle.johnson12@example.com",
+      "hash": "mKDnDvwF2inxrKcK1hJN2TRkxPfL6kzNNTtU12eH8Bw="
+    },
+    {
+      "field": "phone",
+      "raw": "+1(415)555-9317",
+      "standardized": "4155559317",
+      "hash": "vGM7y5n+hBXRSEAklhHDPCbysyNgYTmXdMcagGUOY8E="
+    },
+    {
+      "field": "phone",
+      "raw": "+84(90)123 4567",
+      "standardized": "4901234567",
+      "hash": "ptzVkgbv9DonwvPCHmXmJ2SEOaolSh37z3ZzY/Gmm+U="
+    },
+    {
+      "field": "phone",
+      "raw": "+354(123)4567",
+      "standardized": "3541234567",
+      "hash": "Btrzydf5K6ALAKKXJGFHSx7u5bDzHC9WlVYtpq1n2rY="
+    },
+    {
+      "field": "phone",
+      "raw": "+1(212)555-0186 ext. 123",
+      "standardized": "2125550186",
+      "hash": "IEWV38qOhXizX6uXmPYydSfrglkBOIfpSou2bt0lqcc="
+    },
+    {
+      "field": "vin",
+      "raw": "1HGCM82633A004352",
+      "standardized": "1hgcm82633a004352",
+      "hash": "iNswy1m+0VSt8jAfFrvaiQ1R/0HAbgSwNGkwqo6QBss="
+    },
+    {
+      "field": "maid",
+      "raw": "a3f1c2d4-5678-90ab-cdef-1234567890ab",
+      "standardized": "a3f1c2d4567890abcdef1234567890ab",
+      "hash": "250KY6lOgzYUB3EHrkbDCE2kMEZQE69SF38muhoDudI="
+    },
+    {
+      "field": "ctvid",
+      "raw": "SmartTV_9F8E7D6C",
+      "standardized": "smarttv9f8e7d6c",
+      "hash": "d9fxuTIrKksBXYDlaWsvQbcyUUfCbUx7v78gd+KP+tc="
+    }
+  ],
+  "anchors": [
+    {
+      "canonical": "",
+      "hash": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    },
+    {
+      "canonical": "john@example.com",
+      "hash": "hV+W6YPx+Oi+lEaStvcZ/VQymCbLYumAFe/uji4HHdQ="
+    },
+    {
+      "canonical": "5551234567",
+      "hash": "PJUnfaX9DaahpE7j/fVtIK9sbSQmlaQOGObpDcPFhyw="
+    },
+    {
+      "canonical": "lilyanne",
+      "hash": "lV67SVHgCePszG05gSCyRT/G2VksqbLvlXCcRKjlRKs="
+    },
+    {
+      "canonical": "19900502",
+      "hash": "wlaPMWC0BYIles0f+DYmBPB5izFUBCgakRnhELdop/Q="
+    },
+    {
+      "canonical": "02134",
+      "hash": "H3Xi2sW4JSHxEuKTI1qu612taExe3oRpwewBWyK7pEw="
+    }
+  ],
+  "single": [
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "  John@Example.COM ",
+      "hash": "hV+W6YPx+Oi+lEaStvcZ/VQymCbLYumAFe/uji4HHdQ="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "userMoRalEs@mY.LocaL",
+      "hash": "DGp6Jz0RFa/kV6HlhVaAfYlMWQlA+23TH86uFzgcLNQ="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "fatima.martnez@mail.test.net",
+      "hash": "jaaoWfjZiwyMbTAOb28eXhzna3IIMrmyd25NPNjDvIU="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "INSBROWN@EXAMPLE.COM",
+      "hash": "HBM8hnMyB7MwuScIqAMYVaKdZ3/mIdJJeahYCZ0/f8w="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "ellajane.anderson@mail.test.net",
+      "hash": "y5JYZcH68a4IdOzCgb/W7rsj2ryf5pn+QtIHFiFCxZE="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "LILYANNE.USER.30@DOMAIN.CO.UK",
+      "hash": "Pe/jrF872JTDI5nMt2gBLD/0lG6/SxxTWPAzK7bOXhc="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "Ava.jOnEs.70@My.LoCal",
+      "hash": "g8WNK2igGoZAmoxUxwC2ZI+wnmvUBlF4RCFJggjTrSw="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "miasinclair@sub.example.org",
+      "hash": "bQRhmvin0ZDD0X7gWM52oVOxY/rvXC9y1yrJOvb2fR0="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "william+ads@sub.example.org",
+      "hash": "YLY1FUUvwFZSwpj5ZPJX0eKglbNqHSTCLT+LsGK65y4="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "lilyanne+ads@sub.example.org",
+      "hash": "hUsPB3g88sbhKShE+M+lpjRrFjY4DWSvWqGQ4U7iMKw="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "jacksONAndERSon@mAil.test.NeT",
+      "hash": "ukqoyEV3+CTBKQo3mkl8Hegwk68zy13CTGzloE83t6Q="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "marajos.morales.26@sub.example.org",
+      "hash": "SUMS/QXL8t26J4MXfN27gyV43y8i17ys3amgbg0jNjI="
+    },
+    {
+      "list": "EMAIL",
+      "field": "email",
+      "raw": "grace.smith.57@sub.example.org",
+      "hash": "4InYoQQaA83OciSj2RkDHsKe2s13uOMalPyf4xw4coY="
+    },
+    {
+      "list": "PHONE",
+      "field": "phone",
+      "raw": "+1 (555) 123-4567",
+      "hash": "PJUnfaX9DaahpE7j/fVtIK9sbSQmlaQOGObpDcPFhyw="
+    },
+    {
+      "list": "MAID",
+      "field": "maid",
+      "raw": "AB-12-cd-34",
+      "hash": "A0lBAXw1Ox5eicfD+uMwpjLl8VF/7xe/oz2N+iQYqU0="
+    },
+    {
+      "list": "CTVID",
+      "field": "ctvid",
+      "raw": "ext_AB-12:cd",
+      "hash": "gSbEvcQ3zj+mUqW8UB3RM/om8iabNEZqDccp/5rX+ak="
+    }
+  ],
+  "composite": [
+    {
+      "list": "NDZ",
+      "fields": {
+        "firstName": "Danielle",
+        "lastName": "Johnson",
+        "dob": "19850704",
+        "zip": "91790"
+      },
+      "hash": "PQOfn1RffEKmqMmNAzDKKaoZCwxWbQZkQzPWmQo9REA="
+    },
+    {
+      "list": "NVIN",
+      "fields": {
+        "firstName": "Eve",
+        "lastName": "Genesis",
+        "vin": "1HGCM82633A004352"
+      },
+      "hash": "rtnDuXIe63jXYQQXW5r07GJ7lSsrib8+46QuKFwkOmk="
+    },
+    {
+      "list": "NDZ",
+      "fields": {
+        "firstName": "Lily-Anne",
+        "lastName": "D'Amico",
+        "dob": "1990-05-02",
+        "zip": "02134-1234"
+      },
+      "hash": "80SZCoRSPi36dObtPh3u5N2n3ul1dKMuEwwmS85tT+I="
+    },
+    {
+      "list": "NVIN",
+      "fields": {
+        "firstName": "Михаил",
+        "lastName": "Nguyễn",
+        "vin": "1HGCM82633A-004352"
+      },
+      "hash": "17ABkZA58MHWA9c2OJw3FijG6c5Yfn1Fo9yfoGmjA5c="
+    }
+  ]
+}
