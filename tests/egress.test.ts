@@ -23,6 +23,10 @@ describe("isPrivateAddress", () => {
     "fd00::1",
     "fe80::1",
     "::ffff:127.0.0.1",
+    "::ffff:7f00:1",
+    "::ffff:a9fe:a9fe",
+    "::7f00:1",
+    "::ffff:0:a00:1",
     "not-an-ip",
   ])("blocks %s", (address) => {
     expect(isPrivateAddress(address)).toBe(true);
@@ -46,6 +50,9 @@ describe("deployed (VERCEL set)", () => {
     ["http://hooks.example/x", "https"],
     ["https://127.0.0.1/x", "public address"],
     ["https://[::1]/x", "public address"],
+    ["https://[::ffff:127.0.0.1]/x", "public address"],
+    ["https://[::ffff:169.254.169.254]/x", "public address"],
+    ["https://[::ffff:8.8.8.8]/x", "public address"],
     ["https://169.254.169.254/latest/meta-data", "public address"],
     ["https://localhost/x", "public host"],
     ["https://metadata.google.internal/x", "public host"],
