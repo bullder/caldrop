@@ -10,7 +10,10 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 
-const BLOCKED = new BlockList();
+// Separate lists: BlockList also tests IPv4 addresses against IPv4-mapped
+// IPv6 rules, so one list would block every public IPv4 address.
+const BLOCKED_V4 = new BlockList();
+const BLOCKED_V6 = new BlockList();
 for (const [net, prefix] of [
   ["0.0.0.0", 8],
   ["10.0.0.0", 8],
@@ -27,11 +30,15 @@ for (const [net, prefix] of [
   ["224.0.0.0", 4],
   ["240.0.0.0", 4],
 ] as const) {
-  BLOCKED.addSubnet(net, prefix, "ipv4");
+  BLOCKED_V4.addSubnet(net, prefix, "ipv4");
 }
 for (const [net, prefix] of [
-  ["::", 128],
-  ["::1", 128],
+  // IPv4-compatible and IPv4-mapped forms embed an IPv4 address; URL parsing
+  // rewrites [::ffff:127.0.0.1] as [::ffff:7f00:1], so block the whole ranges
+  // rather than matching a dotted spelling.
+  ["::", 96],
+  ["::ffff:0:0", 96],
+  ["::ffff:0:0:0", 96],
   ["64:ff9b::", 96],
   ["100::", 64],
   ["2001:db8::", 32],
@@ -39,7 +46,7 @@ for (const [net, prefix] of [
   ["fe80::", 10],
   ["ff00::", 8],
 ] as const) {
-  BLOCKED.addSubnet(net, prefix, "ipv6");
+  BLOCKED_V6.addSubnet(net, prefix, "ipv6");
 }
 
 export function privateWebhooksAllowed(): boolean {
@@ -48,11 +55,9 @@ export function privateWebhooksAllowed(): boolean {
 
 /** True for any address that isn't publicly routable. */
 export function isPrivateAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped) return isPrivateAddress(mapped[1]);
   const family = isIP(address);
   if (family === 0) return true;
-  return BLOCKED.check(address, family === 4 ? "ipv4" : "ipv6");
+  return family === 4 ? BLOCKED_V4.check(address, "ipv4") : BLOCKED_V6.check(address, "ipv6");
 }
 
 /** Check a webhook URL when it is configured; throws with the reason. */
