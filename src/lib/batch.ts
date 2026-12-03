@@ -102,7 +102,8 @@ export function listForFileName(name: string): ListType | null {
   const match = FILE_NAME.exec(name);
   if (!match) return null;
   const label = match[3].toLowerCase();
-  return LIST_TYPES.find((t) => fileLabel(t).toLowerCase() === label) ?? null;
+  // DROP's wire token for NameVIN is NVIN; accept both spellings.
+  return LIST_TYPES.find((t) => fileLabel(t).toLowerCase() === label || t.toLowerCase() === label) ?? null;
 }
 
 export interface FileCheck {

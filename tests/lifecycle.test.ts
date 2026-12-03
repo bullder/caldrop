@@ -153,6 +153,15 @@ describe("upload rules", () => {
     expect(res.rejected[0].message).toBe("The current download has no MAID file.");
   });
 
+  it("accepts the NVIN wire token for NameVIN", async () => {
+    const r = await download(
+      new Request("http://test/data/download?lists=NVIN&limit=1", { headers: authHeaders("nvin-key") }),
+    );
+    expect(r.status).toBe(200);
+    const res = await send("new", "20260312_4821_NVIN_retry01.csv", "Id,Status\n1,3\n", "nvin-key");
+    expect(res.acceptedCount).toBe(1);
+  });
+
   it("rejects a filename that names no list", async () => {
     const res = await send("new", "response.csv", "Id,Status\n1,3\n");
     expect(res.rejected[0].message).toContain("<YYYYMMDD>_<DataBrokerId>_<ListType>");
