@@ -6,6 +6,7 @@
 
 import { requireApiKey } from "./auth";
 import { batchComplete } from "./batch";
+import { armFaults, parseFaults } from "./faults";
 import {
   type AccountState,
   accountKey,
@@ -60,7 +61,25 @@ interface ConfigBody {
   lifecycle?: boolean;
   autoRelease?: boolean;
   pendingBatches?: number;
+  validationSeconds?: number;
+  maxFilesPerRequest?: number;
+  maxRequestBytes?: number;
+  maxFilesPerBatch?: number;
+  capCountsRejected?: boolean;
+  /** Fault syntax, e.g. "upload:lose-response;download:building*3". */
+  faults?: string;
+  /** Drop every armed fault before arming `faults`. */
+  clearFaults?: boolean;
 }
+
+const BOOLEAN_SETTINGS = ["lifecycle", "autoRelease", "capCountsRejected"] as const;
+const COUNT_SETTINGS = [
+  "pendingBatches",
+  "validationSeconds",
+  "maxFilesPerRequest",
+  "maxRequestBytes",
+  "maxFilesPerBatch",
+] as const;
 
 export async function handleConfig(req: Request): Promise<Response> {
   const unauthorized = requireApiKey(req);
@@ -71,13 +90,24 @@ export async function handleConfig(req: Request): Promise<Response> {
   } catch {
     return Response.json({ detail: "Body must be JSON." }, { status: 400 });
   }
+  let faults: Record<string, number> = {};
+  try {
+    faults = body.faults ? parseFaults(body.faults) : {};
+  } catch (e) {
+    return Response.json({ detail: (e as Error).message }, { status: 400 });
+  }
   const account = accountKey(req);
   const state = await withAccount(account, (s) => {
-    if (typeof body.lifecycle === "boolean") s.settings.lifecycle = body.lifecycle;
-    if (typeof body.autoRelease === "boolean") s.settings.autoRelease = body.autoRelease;
-    if (Number.isInteger(body.pendingBatches) && (body.pendingBatches ?? 0) >= 0) {
-      s.settings.pendingBatches = body.pendingBatches ?? 0;
+    for (const key of BOOLEAN_SETTINGS) {
+      const value = body[key];
+      if (typeof value === "boolean") s.settings[key] = value;
     }
+    for (const key of COUNT_SETTINGS) {
+      const value = body[key];
+      if (typeof value === "number" && Number.isInteger(value) && value >= 0) s.settings[key] = value;
+    }
+    if (body.clearFaults) s.faults = {};
+    armFaults(s, faults);
     record(s, "control", `settings ${JSON.stringify(s.settings)}`);
     return s;
   });

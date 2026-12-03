@@ -80,7 +80,7 @@ export function decideDownload(
     ranges,
     answered: [],
   }));
-  const batch: Batch = { seq, releasedAt: now.toISOString(), files, submittedNames: [] };
+  const batch: Batch = { seq, releasedAt: now.toISOString(), files, submittedNames: [], acceptedNames: [] };
   state.batchSeq = seq;
   state.batch = batch;
   record(state, "download", `released batch ${seq}: ${lists.length} files, ${matching + missing} Ids each`);
@@ -117,6 +117,14 @@ export function checkFile(
   }
   if (batch.submittedNames.includes(name)) {
     return { error: DUPLICATE_NAME_MESSAGE, list: null };
+  }
+  const { maxFilesPerBatch, capCountsRejected } = state.settings;
+  const used = new Set(capCountsRejected ? batch.submittedNames : (batch.acceptedNames ?? [])).size;
+  if (used >= maxFilesPerBatch) {
+    return {
+      error: `The current download already has ${used} files; the limit is ${maxFilesPerBatch}.`,
+      list: null,
+    };
   }
   const list = listForFileName(name);
   if (!list) {
@@ -168,9 +176,11 @@ export function noteSubmittedName(state: AccountState, name: string): void {
 export function applyFile(
   state: AccountState,
   mode: "new" | "amend",
+  name: string,
   list: ListType,
   rows: ParsedRow[],
 ): void {
+  state.batch?.acceptedNames.push(name);
   for (const { consumerId, status } of rows) {
     state.statuses[`${list}:${consumerId}`] = status;
   }

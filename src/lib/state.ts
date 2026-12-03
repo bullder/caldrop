@@ -28,6 +28,8 @@ export interface Batch {
   files: BatchFile[];
   /** Every filename submitted (either endpoint) while this batch was open. */
   submittedNames: string[];
+  /** Filenames accepted while this batch was open. */
+  acceptedNames: string[];
 }
 
 export interface Settings {
@@ -37,6 +39,16 @@ export interface Settings {
   autoRelease: boolean;
   /** Batches still queued when `autoRelease` is off. */
   pendingBatches: number;
+  /** Seconds each accepted upload request spends in validation (0 = instant). */
+  validationSeconds: number;
+  /** Files per upload request (spec: 10). */
+  maxFilesPerRequest: number;
+  /** Bytes per upload request (spec: 100 MB). */
+  maxRequestBytes: number;
+  /** Files per download batch (spec: 100). */
+  maxFilesPerBatch: number;
+  /** Whether rejected files count toward `maxFilesPerBatch` (unconfirmed by DROP). */
+  capCountsRejected: boolean;
 }
 
 export interface HistoryEntry {
@@ -68,7 +80,16 @@ const HISTORY_LIMIT = 100;
 export function defaultState(): AccountState {
   return {
     version: 0,
-    settings: { lifecycle: true, autoRelease: true, pendingBatches: 0 },
+    settings: {
+      lifecycle: true,
+      autoRelease: true,
+      pendingBatches: 0,
+      validationSeconds: 0,
+      maxFilesPerRequest: 10,
+      maxRequestBytes: 100 * 1024 * 1024,
+      maxFilesPerBatch: 100,
+      capCountsRejected: false,
+    },
     batchSeq: 0,
     batch: null,
     statuses: {},
@@ -78,6 +99,12 @@ export function defaultState(): AccountState {
     webhookUrl: null,
     history: [],
   };
+}
+
+/** Fill fields added since a stored state was written. */
+function withDefaults(stored: Partial<AccountState>): AccountState {
+  const base = defaultState();
+  return { ...base, ...stored, settings: { ...base.settings, ...stored.settings } };
 }
 
 export function accountKey(req: Request): string {
@@ -107,7 +134,7 @@ const memory = new Map<string, AccountState>();
 const memoryStore: Store = {
   async load(account) {
     const found = memory.get(account);
-    return found ? structuredClone(found) : defaultState();
+    return found ? withDefaults(structuredClone(found)) : defaultState();
   },
   async save(account, state, expectedVersion) {
     const current = memory.get(account)?.version ?? 0;
@@ -142,7 +169,7 @@ function postgresStore(): Store | null {
       await ready();
       const rows = await sql("SELECT version, state FROM emulator_state WHERE account = $1", [account]);
       if (rows.length === 0) return defaultState();
-      return { ...defaultState(), ...(rows[0].state as AccountState), version: rows[0].version as number };
+      return { ...withDefaults(rows[0].state as Partial<AccountState>), version: rows[0].version as number };
     },
     async save(account, state, expectedVersion) {
       await ready();

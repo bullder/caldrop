@@ -76,6 +76,39 @@ complete. Turn it off and set `pendingBatches` to control how many more
 batches DROP has before it answers "no new data". `lifecycle: false` restores
 the old stateless behavior (any well-formed file is accepted).
 
+### Fault injection and spec limits
+
+Arm a fault for the next N matching requests of an account, per request with
+the `X-Emulator-Fault` header or ahead of time with
+`POST /emulator/config {"faults": "..."}` (for clients that can't add
+headers). Syntax: `name` or `name*N`, joined by `;`.
+
+| Fault | Effect |
+|-------|--------|
+| `download:building` | `202` + `Retry-After`; no batch released |
+| `download:429` | `429` + `Retry-After`; no batch released |
+| `upload:lose-response` | Validates and records the upload, then answers `504` (reply lost) |
+| `upload:drop-before-record` | `504` without recording anything |
+| `upload:429` | `429` + `Retry-After` without recording anything |
+| `upload:early-submit` | `409`: the previous request is still being validated |
+| `upload:partial-accept` | Rejects the last file of the request at record-level validation |
+
+`upload:*` faults apply to `/data/amend` too. `"clearFaults": true` drops any
+still armed.
+
+Spec 1.3.0 limits, adjustable through `/emulator/config` for tests:
+
+| Setting | Default | Over the limit |
+|---------|---------|----------------|
+| `maxFilesPerRequest` | 10 | `400` |
+| `maxRequestBytes` | 100 MB | `413` |
+| `maxFilesPerBatch` | 100 | File rejected |
+| `capCountsRejected` | `false` | Whether rejected files count toward the batch cap (not confirmed by DROP) |
+| `validationSeconds` | 0 | Uploads during the window after an accepted request get `409` |
+
+The status codes for the limits and the early-submit `409` are this
+emulator's assumptions: the spec doesn't say what DROP returns.
+
 ### Edge-case test keys
 
 Beyond the two happy-path keys, `X-API-KEY` also selects opt-in edge-case
