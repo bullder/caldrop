@@ -21,8 +21,8 @@ export const FAULTS = {
   "upload:drop-before-record": "Upload never reached DROP (504)",
   /** 429 + Retry-After without recording anything. */
   "upload:429": "Rate limited (429)",
-  /** 409: the previous request is still being validated. */
-  "upload:early-submit": "Previous request still validating (409)",
+  /** 403: the previous request is still being processed. */
+  "upload:early-submit": "Previous request still being processed (403)",
   /** Reject the last file of the request at record-level validation. */
   "upload:partial-accept": "Last file rejected by record-level validation",
 } as const;

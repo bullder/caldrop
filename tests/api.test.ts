@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { GET as download } from "@/app/data/download/route";
 import { POST as amend } from "@/app/data/amend/route";
 import { POST as upload } from "@/app/data/upload/route";
+import { DUPLICATE_NAME_MESSAGE } from "@/lib/batch";
 import { LIST_TYPES, ListType } from "@/lib/lists";
 import { listFilePath } from "@/lib/seed";
 import { rmSync } from "node:fs";
@@ -51,7 +52,8 @@ describe("auth", () => {
     const r = await upload(
       new Request("http://test/data/upload", { method: "POST", body: csvUpload("f.csv", "Id,Status\n1,2\n") }),
     );
-    expect(r.status).toBe(200);
+    // Authenticated; every file is rejected (no download open), so 400 rather than 401.
+    expect(r.status).toBe(400);
   });
 });
 
@@ -108,7 +110,7 @@ describe("upload", () => {
   it("valid file accepted", async () => {
     const r = await upload(uploadReq(csvUpload("20260312_4821_Email.csv", "Id,Status\n1,2\n2,5\n")));
     const body = await r.json();
-    expect(r.status).toBe(200);
+    expect(r.status).toBe(202);
     expect(body.mode).toBe("new");
     expect(body.acceptedCount).toBe(1);
     expect(body.rejectedCount).toBe(0);
@@ -181,7 +183,7 @@ describe("upload", () => {
     const body = await r.json();
     expect(body.acceptedCount).toBe(1);
     expect(body.rejectedCount).toBe(1);
-    expect(body.rejected[0].message).toContain("already uploaded for the current download");
+    expect(body.rejected[0].message).toBe(DUPLICATE_NAME_MESSAGE);
   });
 
   it("multiple distinct files accepted", async () => {

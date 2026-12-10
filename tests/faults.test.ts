@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as configure } from "@/app/emulator/config/route";
 import { GET as stateRoute } from "@/app/emulator/state/route";
 import { GET as download } from "@/app/data/download/route";
+import { POST as amend } from "@/app/data/amend/route";
 import { POST as upload } from "@/app/data/upload/route";
 import { parseFaults } from "@/lib/faults";
 import { authHeaders, csvUpload, responseName, seedTemp } from "./helpers";
@@ -98,7 +99,7 @@ describe("lost upload answers", () => {
   it("a resend after lose-response hits the duplicate-name rule", async () => {
     await post(EMAIL_ALL(), { "X-Emulator-Fault": "upload:lose-response" });
     const resend = await (await post(EMAIL_ALL())).json();
-    expect(resend.rejected[0].message).toContain("already uploaded for the current download");
+    expect(resend.rejected[0].message).toBe("You already uploaded a file with the same filename for this run.");
   });
 
   it("429 records nothing", async () => {
@@ -112,17 +113,34 @@ describe("validation window", () => {
     await get();
   });
 
-  it("early-submit fault answers 409 once", async () => {
+  it("early-submit fault answers 403 still being processed once", async () => {
     const r = await post(EMAIL_ALL(), { "X-Emulator-Fault": "upload:early-submit" });
-    expect(r.status).toBe(409);
-    expect((await r.json()).message).toContain("still being validated");
-    expect((await post(EMAIL_ALL())).status).toBe(200);
+    expect(r.status).toBe(403);
+    expect((await r.json()).message).toBe(
+      "Your current upload is still being processed. Wait until processing completes before uploading again.",
+    );
+    expect((await post(EMAIL_ALL())).status).toBe(202);
   });
 
   it("validationSeconds blocks the next request until validation ends", async () => {
     await config({ validationSeconds: 60 });
-    expect((await post(csvUpload(responseName("Email"), "Id,Status\n1,3\n"))).status).toBe(200);
-    expect((await post(csvUpload(responseName("Email", "r1"), "Id,Status\n2,3\n"))).status).toBe(409);
+    expect((await post(csvUpload(responseName("Email"), "Id,Status\n1,3\n"))).status).toBe(202);
+    expect((await post(csvUpload(responseName("Email", "r1"), "Id,Status\n2,3\n"))).status).toBe(403);
+  });
+
+  it("names the endpoint still validating in the 403", async () => {
+    await config({ validationSeconds: 60 });
+    await post(csvUpload(responseName("Email"), "Id,Status\n1,3\n"));
+    await post(csvUpload(responseName("Email", "r1"), "Id,Status\n2,3\n"));
+    const busy = await amend(
+      new Request("http://test/data/amend", {
+        method: "POST",
+        headers: authHeaders(),
+        body: csvUpload(responseName("Email", "a1"), "Id,Status\n1,5\n"),
+      }),
+    );
+    expect(busy.status).toBe(403);
+    expect((await busy.json()).message).toContain("Your current upload is still being processed");
   });
 });
 
@@ -165,13 +183,25 @@ describe("spec limits", () => {
     expect(body.rejected[0].message).toContain("the limit is 1");
   });
 
-  it("counts rejected files toward the cap only when configured", async () => {
+  it("doesn't count files rejected at file level toward the cap", async () => {
     await config({ maxFilesPerBatch: 1 });
-    await post(csvUpload(responseName("Email"), "Id,Status\n99,3\n"));
-    expect((await (await post(csvUpload(responseName("Email", "r1"), "Id,Status\n1,3\n"))).json()).acceptedCount).toBe(1);
+    const rejected = await post(csvUpload(responseName("Email"), "Id,Status\n99,3\n"));
+    expect(rejected.status).toBe(400);
+    const accepted = await (await post(csvUpload(responseName("Email", "r1"), "Id,Status\n1,3\n"))).json();
+    expect(accepted.acceptedCount).toBe(1);
+  });
 
-    await config({ capCountsRejected: true });
-    const body = await (await post(csvUpload(responseName("Email", "r2"), "Id,Status\n2,3\n"))).json();
-    expect(body.rejected[0].message).toContain("the limit is 1");
+  it("answers 202 when any file is accepted and 400 when all are rejected", async () => {
+    await download(
+      new Request("http://test/data/download?lists=EMAIL,PHONE&limit=1", { headers: authHeaders("mixed-key") }),
+    );
+    const mixed = new FormData();
+    mixed.append("files", new File(["Id,Status\n1,3\n"], responseName("Email")));
+    mixed.append("files", new File(["Id,Status\n99,3\n"], responseName("Phone")));
+    const r = await upload(
+      new Request("http://test/data/upload", { method: "POST", headers: authHeaders("mixed-key"), body: mixed }),
+    );
+    expect(r.status).toBe(202);
+    expect((await r.json()).rejectedCount).toBe(1);
   });
 });

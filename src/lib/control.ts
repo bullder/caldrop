@@ -69,7 +69,6 @@ interface ConfigBody {
   maxFilesPerRequest?: number;
   maxRequestBytes?: number;
   maxFilesPerBatch?: number;
-  capCountsRejected?: boolean;
   /** Fault syntax, e.g. "upload:lose-response;download:building*3". */
   faults?: string;
   /** Drop every armed fault before arming `faults`. */
@@ -80,7 +79,7 @@ interface ConfigBody {
   webhookUrl?: string | null;
 }
 
-const BOOLEAN_SETTINGS = ["lifecycle", "autoRelease", "capCountsRejected"] as const;
+const BOOLEAN_SETTINGS = ["lifecycle", "autoRelease"] as const;
 const COUNT_SETTINGS = [
   "pendingBatches",
   "validationSeconds",
