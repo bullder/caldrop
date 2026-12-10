@@ -30,8 +30,11 @@ import { type FileResult, processUpload, type UploadResponse } from "./upload";
 
 const NO_DATA_MESSAGE = "No new data available for this download.";
 const INCOMPLETE_MESSAGE = "Previous download's response CSV(s) not fully uploaded yet.";
-const VALIDATING_MESSAGE =
-  "The previous request is still being validated. Wait for it to finish before submitting another.";
+/** DROP's 403 while an earlier request validates; the wording names that request's endpoint. */
+function stillProcessingMessage(busy: "new" | "amend"): string {
+  const what = busy === "amend" ? "amendment" : "upload";
+  return `Your current ${what} is still being processed. Wait until processing completes before uploading again.`;
+}
 const PARTIAL_ACCEPT_MESSAGE = "Rejected by record-level validation (emulator fault).";
 const RETRY_AFTER_SECONDS = "1";
 
@@ -227,7 +230,7 @@ async function removedRows(
 type UploadResult =
   | { kind: "too_many"; detail: string }
   | { kind: "too_large"; detail: string }
-  | { kind: "validating" }
+  | { kind: "validating"; busy: "new" | "amend" }
   | { kind: "rate_limited" }
   | { kind: "lost" }
   | {
@@ -260,13 +263,13 @@ export async function handleUpload(
   if (edge === "reject_always") {
     const message = "Rejected: this key always rejects (edge-reject-key).";
     logRequest(req, 200, start, `mode=${mode} edge=reject_always rejected=1`);
-    return Response.json(rejectedOnly(mode, name, message));
+    return Response.json(rejectedOnly(mode, name, message), { status: 400 });
   }
 
   if (edge === "duplicate_once" && shouldRejectAsDuplicate(apiKey, name)) {
     const message = "You already uploaded a file with the same filename for this run.";
     logRequest(req, 200, start, `mode=${mode} edge=duplicate_once rejected=1`);
-    return Response.json(rejectedOnly(mode, name, message));
+    return Response.json(rejectedOnly(mode, name, message), { status: 400 });
   }
 
   const badHeader = badFaultHeader(req) ?? badNowHeader(req);
@@ -298,8 +301,8 @@ export async function handleUpload(
     }
     const validating = state.validatingUntil !== null && new Date(state.validatingUntil) > now;
     if (takeFault(state, "upload:early-submit") || validating) {
-      record(state, kind, "409: previous request still validating");
-      return { kind: "validating" };
+      record(state, kind, "403: previous request still being processed");
+      return { kind: "validating", busy: validating ? (state.validatingMode ?? "new") : mode };
     }
     if (takeFault(state, "upload:429")) return { kind: "rate_limited" };
     if (takeFault(state, "upload:drop-before-record")) return { kind: "lost" };
@@ -312,6 +315,7 @@ export async function handleUpload(
         : applyLifecycle(state, mode, parsed.outcomes, takeFault(state, "upload:partial-accept"));
     if (settings.validationSeconds > 0 && outcomes.some((o) => o.accepted)) {
       state.validatingUntil = new Date(now.getTime() + settings.validationSeconds * 1000).toISOString();
+      state.validatingMode = mode;
     }
     const nowComplete = state.batch ? batchComplete(state.batch) : true;
     const completed =
@@ -338,8 +342,8 @@ export async function handleUpload(
     return Response.json({ detail: result.detail }, { status });
   }
   if (result.kind === "validating") {
-    logRequest(req, 409, start, "validating");
-    return Response.json({ message: VALIDATING_MESSAGE }, { status: 409 });
+    logRequest(req, 403, start, "validating");
+    return Response.json({ message: stillProcessingMessage(result.busy) }, { status: 403 });
   }
   if (result.kind === "rate_limited") {
     logRequest(req, 429, start, "fault=upload:429");
@@ -367,14 +371,16 @@ export async function handleUpload(
     logRequest(req, 504, start, `mode=${mode} accepted=${response.acceptedCount} fault=upload:lose-response`);
     return Response.json({ message: "Gateway timeout." }, { status: 504 });
   }
+  // DROP answers 202 when any file is accepted and 400 when all are rejected.
+  const status = response.acceptedCount > 0 ? 202 : 400;
   logRequest(
     req,
-    200,
+    status,
     start,
     `mode=${mode} accepted=${response.acceptedCount} rejected=${response.rejectedCount}` +
       (persisted ? " persisted" : ""),
   );
-  return Response.json(response);
+  return Response.json(response, { status });
 }
 
 /** Apply the batch rules to each well-formed file, in request order. */

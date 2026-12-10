@@ -60,8 +60,7 @@ batch state, kept in memory or, with `DATABASE_URL`, in Postgres:
 - `/data/amend` changes an Id that already has an accepted status, from this
   batch or an earlier one.
 - A filename can be used once per download on either endpoint, rejected or
-  not ("A file with this name was already uploaded for the current download.
-  Use a unique suffix and try again.").
+  not ("You already uploaded a file with the same filename for this run.").
 
 Control endpoints (same `X-API-KEY`; add `?sandbox=1` for the sandbox account):
 
@@ -90,7 +89,7 @@ headers). Syntax: `name` or `name*N`, joined by `;`.
 | `upload:lose-response` | Validates and records the upload, then answers `504` (reply lost) |
 | `upload:drop-before-record` | `504` without recording anything |
 | `upload:429` | `429` + `Retry-After` without recording anything |
-| `upload:early-submit` | `409`: the previous request is still being validated |
+| `upload:early-submit` | `403`: "Your current upload/amendment is still being processed..." |
 | `upload:partial-accept` | Rejects the last file of the request at record-level validation |
 
 `upload:*` faults apply to `/data/amend` too. `"clearFaults": true` drops any
@@ -103,11 +102,16 @@ Spec 1.3.0 limits, adjustable through `/emulator/config` for tests:
 | `maxFilesPerRequest` | 10 | `400` |
 | `maxRequestBytes` | 100 MB | `413` |
 | `maxFilesPerBatch` | 100 | File rejected |
-| `capCountsRejected` | `false` | Whether rejected files count toward the batch cap (not confirmed by DROP) |
-| `validationSeconds` | 0 | Uploads during the window after an accepted request get `409` |
+| `validationSeconds` | 0 | Requests during the window after an accepted one get `403` still being processed |
 
-The status codes for the limits and the early-submit `409` are this
-emulator's assumptions: the spec doesn't say what DROP returns.
+Confirmed by CalPrivacy support (December 2026) and matched here: a request
+sent while an earlier one validates gets `403` naming that request's endpoint;
+an upload answers `202` if any file is accepted and `400` if all are
+rejected; a reused filename is rejected with "You already uploaded a file with
+the same filename for this run."; and files rejected at file level don't count
+toward the batch cap (accepted files do, even if some records are rejected
+later). The `400`/`413` for the per-request limits are still this emulator's
+assumption.
 
 ### Clock, deadlines, removed identifiers and notifications
 

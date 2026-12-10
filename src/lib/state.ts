@@ -50,8 +50,6 @@ export interface Settings {
   maxRequestBytes: number;
   /** Files per download batch (spec: 100). */
   maxFilesPerBatch: number;
-  /** Whether rejected files count toward `maxFilesPerBatch` (unconfirmed by DROP). */
-  capCountsRejected: boolean;
 }
 
 export interface HistoryEntry {
@@ -69,8 +67,9 @@ export interface AccountState {
   statuses: Record<string, number>;
   /** Faults queued by `X-Emulator-Fault` with a count, keyed by fault name. */
   faults: Record<string, number>;
-  /** Upload requests still being validated: ISO time each finishes. */
+  /** When the last accepted request finishes validating (ISO), and its endpoint. */
   validatingUntil: string | null;
+  validatingMode?: "new" | "amend" | null;
   /** Fixed emulator clock (ISO); null uses the real clock. */
   clock: string | null;
   /** Webhook URL for `drp.batch.completed`; null disables it. */
@@ -91,7 +90,6 @@ export function defaultState(): AccountState {
       maxFilesPerRequest: 10,
       maxRequestBytes: 100 * 1024 * 1024,
       maxFilesPerBatch: 100,
-      capCountsRejected: false,
     },
     batchSeq: 0,
     batch: null,

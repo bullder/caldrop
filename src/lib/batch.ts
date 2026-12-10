@@ -21,8 +21,9 @@ import { type AccountState, type Batch, type BatchFile, type IdRange, record } f
 /** Ids of batch N start at this multiple, so they never repeat across batches. */
 export const BATCH_ID_STRIDE = 1_000_000;
 
-export const DUPLICATE_NAME_MESSAGE =
-  "A file with this name was already uploaded for the current download. Use a unique suffix and try again.";
+// DROP's wording, per CalPrivacy support (2026-12); the published spec's
+// "already uploaded for the current download" text is not what the API sends.
+export const DUPLICATE_NAME_MESSAGE = "You already uploaded a file with the same filename for this run.";
 
 const FILE_NAME = /^(\d{8})_([A-Za-z0-9]+)_([A-Za-z]+)(?:_[A-Za-z0-9-]+)?\.csv$/i;
 
@@ -130,8 +131,10 @@ export function checkFile(
   if (batch.submittedNames.includes(name)) {
     return { error: DUPLICATE_NAME_MESSAGE, list: null };
   }
-  const { maxFilesPerBatch, capCountsRejected } = state.settings;
-  const used = new Set(capCountsRejected ? batch.submittedNames : (batch.acceptedNames ?? [])).size;
+  // Files rejected at file level don't count toward the cap; accepted files do,
+  // even when some of their records are later rejected (CalPrivacy, 2026-12).
+  const { maxFilesPerBatch } = state.settings;
+  const used = new Set(batch.acceptedNames ?? []).size;
   if (used >= maxFilesPerBatch) {
     return {
       error: `The current download already has ${used} files; the limit is ${maxFilesPerBatch}.`,
